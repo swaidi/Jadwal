@@ -120,7 +120,7 @@ function isOnDay(p,start,day){
 }
 const wdName = (i,style)=>new Date(2026,10,22+i).toLocaleDateString(LOCALE(),{weekday:style||"short"});
 function scheduleText(p){
-  if(p.pattern==="weekdays"){ const d=(p.days||[]).slice().sort(); return d.length===7?t("pat_daily"):d.length===1?t("sch_weekly",{d:wdName(d[0],"long")}):d.map(i=>wdName(i)).join(AR()?"، ":", "); }
+  if(p.pattern==="weekdays"){ const d=(p.days||[]).slice().sort(); return d.length===7?t("every_day"):d.length===1?t("sch_weekly",{d:wdName(d[0],"long")}):d.map(i=>wdName(i)).join(AR()?"، ":", "); }
   if(p.pattern==="cycle") return t("sch_cycle",{on:cycleOn(p),off:cycleOff(p)});
   return "";
 }
@@ -177,7 +177,7 @@ function markTaken(m,dateKey){
 }
 let toastTimer=null;
 function saved(msgKey){
-  const el=$("toast"); el.textContent=t(msgKey||"saved_toast"); el.hidden=false;
+  const el=$("toast"); el.className="toast"; el.textContent=t(msgKey||"saved_toast"); el.hidden=false;
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>{el.hidden=true},1600);
   if(NATIVE){ try{ DoseAlarm.vibrate(); }catch(_){} }
 }
@@ -192,6 +192,9 @@ function applyUi(){
   document.querySelectorAll("[data-i18n]").forEach(e=>{ e.textContent=t(e.getAttribute("data-i18n")); });
   document.querySelectorAll("[data-i18n-html]").forEach(e=>{ e.innerHTML=t(e.getAttribute("data-i18n-html")); });
   renderBanner();
+  $("settingsBtn").setAttribute("aria-label",t("settings_title"));
+  $("prevDay").setAttribute("aria-label",t("aria_prev_day")); $("nextDay").setAttribute("aria-label",t("aria_next_day"));
+  $("tabbar").setAttribute("aria-label",t("aria_tabs"));
 }
 // Theme: "auto" follows the phone; light and dark are fixed. Status-bar icons follow the page.
 let lastBars=null;
@@ -204,54 +207,77 @@ function applyTheme(){
 // The full disclaimer shows until the person confirms it once; after that a one-line reminder stays.
 function renderBanner(){
   const b=$("banner"); b.textContent=""; b.className="banner"+(ui.ack?" short":"");
-  if(ui.ack){ b.textContent=t("banner_short"); return; }
+  b.hidden=!!ui.ack; if(ui.ack) return;
   const p=document.createElement("span"); p.innerHTML=t("banner_html");
   const ok=document.createElement("button"); ok.type="button"; ok.className="btn small"; ok.textContent=t("banner_ok");
   ok.addEventListener("click",()=>{ ui.ack=true; persistUi(); renderBanner(); });
   b.append(p,ok);
 }
 // Only the main screen shows the top buttons.
-function showChrome(on){ $("settingsRow").hidden=!on; $("settingsBtn").hidden=!on; }
+let tab="today";
+const VIEWS=["trackView","medsView","notesView","editView","backupView","settingsView"];
+const TAB_VIEW={today:"trackView",meds:"medsView",notes:"notesView"};
+const homeView=()=>TAB_VIEW[tab];
+function showChrome(on){
+  $("tabbar").hidden=!on; $("settingsBtn").hidden=!on;
+  ["remindBox","backupNotice"].forEach(id=>{ if(!on) $(id).hidden=true; });
+  document.body.classList.toggle("tabs",on);
+  document.querySelectorAll("#tabbar button").forEach(b=>{ if(b.dataset.tab===tab) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); });
+}
+function showOnly(id){ VIEWS.forEach(v=>{ $(v).hidden=v!==id; }); if($("toast").classList.contains("dark")) $("toast").hidden=true; showChrome(Object.values(TAB_VIEW).includes(id)); }
+function goTab(name){
+  if(tab==="notes" && name!=="notes") stopAudio();
+  tab=name; notesOpen=name==="notes";
+  if(notesOpen){ nv.step=null; nv.msg=""; nv.tlShow=10; }
+  if(name==="today") selected=clampDate(new Date());
+  showOnly(homeView()); render(); window.scrollTo(0,0);
+}
 
-/* ---------- Tracker view ---------- */
+/* ---------- Today view ---------- */
+// One status dot per day: all taken, partly taken, nothing taken (past days), or still to come.
+function dayStatus(d){
+  let due=0, taken=0;
+  plan.meds.forEach(m=>{ const sc=scheduled(m,d); if(!sc||sc.kind!=="dose") return; due++; if((entry(d,m.id)||{}).status==="Taken") taken++; });
+  if(!due) return "";
+  if(taken===due) return "all";
+  const past=atMidnight(d)<atMidnight(new Date());
+  if(taken) return "part";
+  return past?"miss":"open";
+}
 function renderWeek(){
   const ws=weekStart(selected), wrap=$("week"); wrap.textContent="";
   for(let i=0;i<7;i++){
     const d=addDays(ws,i);
-    const b=document.createElement("button");
-    b.className="day"+(isToday(d)?" today":"");
     const inRange=d>=START()&&d<=END();
+    const b=el("button",{type:"button",class:"wd"+(isToday(d)?" today":""),"aria-label":fmtLong(d)});
     b.disabled=!inRange;
     if(ymd(d)===ymd(selected)) b.setAttribute("aria-current","date");
-    b.setAttribute("aria-label",fmtLong(d));
-    const dn=document.createElement("span");dn.className="dn";dn.textContent=d.toLocaleDateString(LOCALE(),{weekday:AR()?"narrow":"short"});
-    const dd=document.createElement("span");dd.className="dd";dd.textContent=d.getDate();
-    const dots=document.createElement("span");dots.className="dots";
-    if(inRange) sortedMeds().forEach(m=>{
-      const st=effectiveStatus(d,m); if(!st) return;
-      const dot=document.createElement("span");
-      dot.className="dot"+(st==="Taken"?" done":"")+(st==="Needs confirmation"?" flag":"");
-      dot.style.setProperty("--c",cvar(m.color)); dots.appendChild(dot);
-    });
-    b.append(dn,dd,dots);
+    b.append(el("span",{class:"wdn",text:d.toLocaleDateString(LOCALE(),{weekday:"narrow"})}),el("span",{class:"wdd",text:String(d.getDate())}),el("span",{class:"wdot "+(inRange?dayStatus(d):"")}));
     b.addEventListener("click",()=>{selected=d;render()});
     wrap.appendChild(b);
   }
-  $("prevWeek").disabled = ws<=START();
-  $("nextWeek").disabled = addDays(ws,7)>END();
   $("prevDay").disabled = atMidnight(selected)<=START();
   $("nextDay").disabled = atMidnight(selected)>=END();
 }
 
+const minsOf = hm=>{ const m=/^(\d{1,2}):(\d{2})$/.exec(hm||""); return m?(+m[1])*60+(+m[2]):null; };
+function untilText(hm){
+  const now=new Date(), d=minsOf(hm)-(now.getHours()*60+now.getMinutes());
+  if(d>=60) return t("in_h",{h:Math.floor(d/60),m:d%60});
+  if(d>0) return t("in_min",{n:d});
+  if(d>-1) return t("now_due");
+  return -d>=60 ? t("late_h",{h:Math.floor(-d/60),m:(-d)%60}) : t("late_min",{n:-d});
+}
 function renderSummary(){
-  const counts={taken:0,open:0,skipped:0,flag:0};
-  plan.meds.forEach(m=>{const st=effectiveStatus(selected,m);
-    if(st==="Taken")counts.taken++;else if(st==="Not logged")counts.open++;else if(st==="Skipped")counts.skipped++;else if(st==="Needs confirmation"||st==="Held by clinician")counts.flag++;});
   const s=$("summary"); s.textContent="";
-  const add=(cls,txt)=>{const c=document.createElement("span");c.className="chip "+cls;c.textContent=txt;s.appendChild(c)};
-  add("ok",t("c_taken",{n:counts.taken})); add("open",t("c_open",{n:counts.open}));
-  if(counts.skipped) add("bad",t("c_skipped",{n:counts.skipped}));
-  if(counts.flag) add("warn",t("c_flag",{n:counts.flag}));
+  let due=0, taken=0, skipped=0;
+  plan.meds.forEach(m=>{ const sc=scheduled(m,selected); if(!sc||sc.kind!=="dose") return; due++; const st=(entry(selected,m.id)||{}).status; if(st==="Taken") taken++; else if(st==="Skipped") skipped++; });
+  s.hidden=!due; if(!due) return;
+  const next=nextDueId(), nm=next&&plan.meds.find(m=>m.id===next);
+  const right = !isToday(selected) ? "" : nm ? t("next_at",{t:nm.time||"--:--"}) : (taken+skipped>=due ? t("all_done") : "");
+  const top=el("div",{class:"ptop"},[el("span",{},[el("b",{text:t("prog",{n:taken,total:due})}),document.createTextNode(skipped?" "+t("prog_skipped",{n:skipped}):"")]),el("span",{class:"pnext",text:right})]);
+  const bar=el("div",{class:"pbar"},[el("span",{style:"width:"+Math.round(taken/due*100)+"%"})]);
+  s.append(top,bar);
 }
 
 function nextDueId(){
@@ -282,159 +308,184 @@ function newMed(list){
 }
 function startFirstMed(){ openEditor(); addDraftMed(); }
 
+const CHECK_SVG='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
+const PERIODS=[["morning",5*60,12*60],["afternoon",12*60,17*60],["evening",17*60,21*60],["night",21*60,29*60]];
+function periodOf(hm){ let x=minsOf(hm); if(x==null) return "morning"; if(x<5*60) x+=24*60; return (PERIODS.find(p=>x>=p[1]&&x<p[2])||PERIODS[0])[0]; }
+function dot(m){ const d=el("span",{class:"mdot"}); d.style.setProperty("--c",cvar(m.color)); return d; }
+
+// Tags, status choices, taken time and note for one dose; opened from a row or the next-dose card.
+function detailEl(m,s,e,st,dateKey){
+  const nmText=medName(m);
+  const detail=el("div",{class:"detail"});
+  const meta=el("div",{class:"meta"});
+  const addMeta=(kind,labelKey,txt)=>{ if(!txt) return; const p=el("div"); p.append(tagEl(kind,t(labelKey)),document.createTextNode(txt)); meta.appendChild(p); };
+  const st2=SRC_TAG[s.source]||SRC_TAG.reported;
+  if(s.note) addMeta(st2[0],st2[1],tr(s.note));
+  addMeta(m.timeConfirmed?"conf":"rep", m.timeConfirmed?"tag_conf":"tag_rep", tr(m.instrNote));
+  addMeta(m.timeConfirmed?"conf":"pref", m.timeConfirmed?"tag_conf":"tag_pref", tr(m.prefNote));
+  addMeta("unc","tag_unc", tr(m.openNote));
+  if(m.remind===false) meta.appendChild(el("div",{text:t("rem_off_med")}));
+  const status=el("div",{class:"status",role:"group","aria-label":t("aria_status",{name:nmText})});
+  STATUSES.forEach(o=>{
+    const b=el("button",{type:"button",class:"st "+o.cls,text:stLabel(o.v)});
+    const pressed = e.status ? e.status===o.v : (s.kind!=="dose" && st===o.v);
+    b.setAttribute("aria-pressed", String(pressed));
+    b.addEventListener("click",()=>{
+      const newStatus=(e.status===o.v)?"":o.v; const patch={status:newStatus};
+      if(newStatus==="Taken" && !e.time && isToday(selected)) patch.time=hhmm(new Date());
+      setLog(m.id,dateKey,patch); render(); saved();
+    });
+    status.appendChild(b);
+  });
+  const tid="t-"+m.id, nid="n-"+m.id;
+  const ti=el("input",{type:"time",id:tid}); ti.value=e.time||""; ti.addEventListener("change",()=>{setLog(m.id,dateKey,{time:ti.value});renderWeek()});
+  const na=el("textarea",{id:nid,placeholder:t("notes_ph")}); na.value=e.note||""; na.addEventListener("input",()=>setLog(m.id,dateKey,{note:na.value}));
+  detail.append(meta,status,el("div",{class:"row"},[el("label",{for:tid,text:t("actual_time")}),ti]),el("label",{for:nid,text:t("notes")}),na);
+  if(!meta.childNodes.length) meta.remove();
+  return detail;
+}
+function takeWithUndo(m,dateKey){
+  markTaken(m,dateKey);
+  undoToast(t("taken_toast",{name:medName(m)}),()=>{ setLog(m.id,dateKey,{status:"",time:""}); render(); });
+}
+let undoTimer=null;
+function undoToast(text,fn){
+  const box=$("toast"); box.className="toast dark"; box.textContent=""; box.hidden=false;
+  const u=el("button",{type:"button",class:"undo",text:t("undo")});
+  u.addEventListener("click",()=>{ box.hidden=true; clearTimeout(undoTimer); fn(); });
+  box.append(el("span",{text}),u);
+  clearTimeout(toastTimer); clearTimeout(undoTimer); undoTimer=setTimeout(()=>{box.hidden=true},5000);
+}
+
 function renderSlots(){
   if(!plan.meds.length){ const w=$("slots"); w.textContent=""; if(!guideVisible()) renderEmptyPlan(w); return; }
   if(ui.elderly){ renderElderSlots(); return; }
   const wrap=$("slots"); wrap.textContent="";
-  const next=nextDueId();
-  const dateKey=ymd(selected);
+  const next=nextDueId(), dateKey=ymd(selected);
   if(openDay!==dateKey){openRows.clear();openDay=dateKey;}
+  const groups={}, done=[];
   let any=false;
   sortedMeds().forEach(m=>{
     const s=scheduled(m,selected); if(!s) return;
     any=true;
     const e=entry(selected,m.id)||{};
     const st=effectiveStatus(selected,m);
-    const logged=!!e.status;
-    const isOpen=openRows.has(m.id);
-    const nmText=medName(m);
-
-    const card=document.createElement("article"); card.className="card"+(next===m.id?" next":"")+(logged?" done":"");
-    card.style.setProperty("--c",cvar(m.color)); card.style.setProperty("--cs",csvar(m.color));
-
-    const line=document.createElement("div"); line.className="line";
-    const tm=document.createElement("div"); tm.className="time"; tm.textContent=m.time||"--:--";
-    const tl=document.createElement("small"); tl.textContent=tr(m.slotLabel)||""; tm.appendChild(tl);
-    const nm=document.createElement("div"); nm.className="name"; nm.textContent=nmText;
-    const gn=document.createElement("small"); gn.textContent=logged&&e.time?t("logged_at",{t:e.time}):(tr(m.generic)||""); nm.appendChild(gn);
-    const dose=document.createElement("div"); dose.className="dose"+(s.kind==="none"?" nodose":"")+(s.kind==="unknown"?" unk":""); dose.textContent=doseDisplay(s); dose.dir=doseDir(dose.textContent);
-
-    const act=document.createElement("div"); act.className="act";
-    if(logged || s.kind!=="dose"){
-      const bd=document.createElement("span"); bd.className="badge "+(STATUS_CLS[st]||"nodose"); bd.textContent=stShort(st); act.appendChild(bd);
-    }else{
-      const q=document.createElement("button"); q.type="button"; q.className="quick"; q.innerHTML=t("mark_taken_html");
-      q.setAttribute("aria-label",t("aria_mark",{name:nmText,dose:doseDisplay(s)}));
-      q.addEventListener("click",()=>markTaken(m,dateKey));
-      act.appendChild(q);
-    }
-    const chev=document.createElement("button"); chev.type="button"; chev.className="chev"; chev.textContent="▾";
-    chev.setAttribute("aria-expanded",String(isOpen)); chev.setAttribute("aria-label",t(isOpen?"aria_hide":"aria_show",{name:nmText}));
-    chev.addEventListener("click",()=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); });
-    act.appendChild(chev);
-    line.append(tm,nm,dose,act);
-    card.appendChild(line);
-    if(next===m.id && !isOpen){const nl=document.createElement("div");nl.className="nextline";nl.textContent=t("next_line");card.appendChild(nl)}
-    if(!isOpen){ wrap.appendChild(card); return; }
-
-    const detail=document.createElement("div"); detail.className="detail";
-    const meta=document.createElement("div"); meta.className="meta";
-    const addMeta=(kind,labelKey,txt)=>{ if(!txt) return; const p=document.createElement("div"); p.append(tagEl(kind,t(labelKey)),document.createTextNode(txt)); meta.appendChild(p); };
-    const st2=SRC_TAG[s.source]||SRC_TAG.reported;
-    addMeta(st2[0],st2[1],tr(s.note)||t("no_note"));
-    addMeta(m.timeConfirmed?"conf":"rep", m.timeConfirmed?"tag_conf":"tag_rep", tr(m.instrNote));
-    addMeta(m.timeConfirmed?"conf":"pref", m.timeConfirmed?"tag_conf":"tag_pref", tr(m.prefNote));
-    addMeta("unc","tag_unc", tr(m.openNote));
-    if(next===m.id){const p=document.createElement("div");p.style.fontWeight="700";p.style.color=cvar(m.color);p.textContent=t("next_detail");meta.prepend(p)}
-    if(!logged && s.kind==="dose"){const p=document.createElement("div");p.textContent=t("not_logged_note");meta.appendChild(p)}
-    if(m.remind===false){const p=document.createElement("div");p.textContent=t("rem_off_med");meta.appendChild(p)}
-
-    const status=document.createElement("div"); status.className="status"; status.setAttribute("role","group"); status.setAttribute("aria-label",t("aria_status",{name:nmText}));
-    STATUSES.forEach(o=>{
-      const b=document.createElement("button"); b.type="button"; b.className="st "+o.cls; b.textContent=stLabel(o.v);
-      const pressed = e.status ? e.status===o.v : (s.kind!=="dose" && st===o.v);
-      b.setAttribute("aria-pressed", String(pressed));
-      b.addEventListener("click",()=>{
-        const newStatus = (e.status===o.v)?"":o.v;
-        const patch={status:newStatus};
-        if(newStatus==="Taken" && !e.time && isToday(selected)) patch.time=hhmm(new Date());
-        setLog(m.id,dateKey,patch); render(); saved();
-      });
-      status.appendChild(b);
-    });
-
-    const row=document.createElement("div"); row.className="row";
-    const tid="t-"+m.id; const lab=document.createElement("label"); lab.htmlFor=tid; lab.textContent=t("actual_time");
-    const ti=document.createElement("input"); ti.type="time"; ti.id=tid; ti.value=e.time||"";
-    ti.addEventListener("change",()=>{setLog(m.id,dateKey,{time:ti.value});renderWeek()});
-    row.append(lab,ti);
-
-    const nid="n-"+m.id; const nl=document.createElement("label"); nl.htmlFor=nid; nl.textContent=t("notes");
-    const na=document.createElement("textarea"); na.id=nid; na.value=e.note||""; na.placeholder=t("notes_ph");
-    na.addEventListener("input",()=>setLog(m.id,dateKey,{note:na.value}));
-
-    detail.append(meta,status,row,nl,na);
-    card.appendChild(detail); wrap.appendChild(card);
+    const item={m,s,e,st};
+    if(m.id===next) return;
+    if(e.status) done.push(item); else (groups[periodOf(m.time)]=groups[periodOf(m.time)]||[]).push(item);
   });
-  if(!any){const p=document.createElement("p");p.className="foot";p.textContent=t("none_scheduled");wrap.appendChild(p)}
+  if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
+
+  if(next){
+    const m=plan.meds.find(x=>x.id===next), s=scheduled(m,selected), e=entry(selected,m.id)||{};
+    const card=el("article",{class:"nextcard"}); card.style.setProperty("--c",cvar(m.color));
+    card.appendChild(el("div",{class:"nhd"},[el("span",{class:"nlabel",text:t("next_dose")}),el("span",{text:(m.time||"--:--")+" · "+untilText(m.time)})]));
+    const nmRow=el("div",{class:"nname"},[dot(m),el("span",{text:medName(m)})]);
+    const ds=el("span",{class:"ndose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nmRow.appendChild(ds);
+    card.appendChild(nmRow);
+    const sub=[tr(m.slotLabel),tr(m.instrNote)].filter(Boolean).join(" · ");
+    if(sub) card.appendChild(el("div",{class:"nsub",text:sub}));
+    const take=el("button",{type:"button",class:"takebtn","aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})});
+    take.innerHTML=CHECK_SVG; take.appendChild(el("span",{text:t("take")}));
+    take.addEventListener("click",()=>takeWithUndo(m,dateKey));
+    const isOpen=openRows.has(m.id);
+    const more=el("button",{type:"button",class:"morebtn",text:t(isOpen?"less":"more"),"aria-expanded":String(isOpen)});
+    more.addEventListener("click",()=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); });
+    card.appendChild(el("div",{class:"nbtns"},[take,more]));
+    if(isOpen) card.appendChild(detailEl(m,s,e,effectiveStatus(selected,m),dateKey));
+    wrap.appendChild(card);
+  }
+
+  const row=(it,isDone)=>{
+    const {m,s,e,st}=it; const isOpen=openRows.has(m.id);
+    const r=el("article",{class:"drow"+(isDone?" done":"")});
+    const main=el("button",{type:"button",class:"dmain","aria-expanded":String(isOpen)});
+    main.append(el("span",{class:"dtime",text:m.time||"--:--"}),dot(m));
+    const nm=el("span",{class:"dname"},[el("span",{text:medName(m)})]);
+    const ds=el("span",{class:"ddose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nm.appendChild(ds);
+    main.appendChild(nm);
+    main.addEventListener("click",()=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); });
+    r.appendChild(main);
+    if(isDone){
+      r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:e.status==="Taken"&&e.time?t("taken_at",{t:e.time}):stShort(st)}));
+    }else if(s.kind==="dose"){
+      const c=el("button",{type:"button",class:"tick","aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})}); c.innerHTML=CHECK_SVG;
+      c.addEventListener("click",()=>takeWithUndo(m,dateKey));
+      r.appendChild(c);
+    }else{
+      r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
+    }
+    if(isOpen) r.appendChild(detailEl(m,s,e,st,dateKey));
+    return r;
+  };
+  PERIODS.forEach(([p])=>{
+    const g=groups[p]; if(!g||!g.length) return;
+    wrap.appendChild(el("h3",{class:"grp",text:t("per_"+p)}));
+    g.forEach(it=>wrap.appendChild(row(it,false)));
+  });
+  if(done.length){
+    wrap.appendChild(el("h3",{class:"grp",text:t("done_title")}));
+    done.forEach(it=>wrap.appendChild(row(it,true)));
+  }
 }
 
-// Elderly mode: one large card per medicine with a single big button.
+// Elderly mode: the next dose as one large card, then a short list for later.
 function renderElderSlots(){
   const wrap=$("slots"); wrap.textContent="";
-  const next=nextDueId();
-  const dateKey=ymd(selected);
+  const next=nextDueId(), dateKey=ymd(selected);
+  const later=[], done=[];
   let any=false;
   sortedMeds().forEach(m=>{
-    const s=scheduled(m,selected); if(!s) return;
-    any=true;
+    const s=scheduled(m,selected); if(!s) return; any=true;
     const e=entry(selected,m.id)||{};
-    const st=effectiveStatus(selected,m);
-    const logged=!!e.status;
-    const card=document.createElement("article"); card.className="ecard"+(next===m.id?" next":"")+(logged?" done":"");
-    card.style.setProperty("--c",cvar(m.color));
-
-    const top=document.createElement("div"); top.className="etop";
-    const tm=document.createElement("span"); tm.className="etime"; tm.textContent=m.time||"--:--";
-    const sl=document.createElement("span"); sl.className="eslot"; sl.textContent=tr(m.slotLabel)||"";
-    top.append(tm,sl);
-    const nm=document.createElement("div"); nm.className="ename"; nm.textContent=medName(m);
-    card.append(top,nm);
-
-    if(s.kind==="dose"){
-      const ds=document.createElement("div"); ds.className="edose"; ds.textContent=doseText(s.text); ds.dir=doseDir(ds.textContent); card.appendChild(ds);
-      if(m.instrNote){const n=document.createElement("div");n.className="enote";n.textContent=tr(m.instrNote);card.appendChild(n)}
-    }
-
-    const state=(cls,txt)=>{const d=document.createElement("div");d.className="estate "+cls;d.textContent=txt;card.appendChild(d)};
-    const undo=()=>{const r=document.createElement("div");r.className="erow";const u=document.createElement("button");u.type="button";u.className="btn";u.textContent=t("el_undo");
-      u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});r.appendChild(u);card.appendChild(r)};
-
-    if(logged){
-      if(e.status==="Taken") state("taken","✓ "+(e.time?t("el_taken_at",{t:e.time}):t("el_taken")));
-      else if(e.status==="Skipped") state("skipped",t("el_skipped"));
-      else if(e.status==="Held by clinician") state("warn",t("el_held"));
-      else state("none",stLabel(e.status));
-      undo();
-    }else if(s.kind==="none"){
-      state("none",t("el_nodose"));
-    }else if(s.kind==="unknown"){
-      state("warn",t("el_unknown"));
-    }else{
-      const big=document.createElement("button"); big.type="button"; big.className="ebig"; big.textContent="✓ "+t("el_took");
-      big.setAttribute("aria-label",t("aria_mark",{name:medName(m),dose:doseText(s.text)}));
-      big.addEventListener("click",()=>markTaken(m,dateKey));
-      card.appendChild(big);
-      const r=document.createElement("div"); r.className="erow";
-      const sk=document.createElement("button"); sk.type="button"; sk.className="btn"; sk.textContent=t("el_skip");
-      sk.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"Skipped"});render();saved()});
-      r.appendChild(sk); card.appendChild(r);
-    }
-    wrap.appendChild(card);
+    if(m.id===next) return;
+    if(e.status) done.push({m,s,e}); else later.push({m,s,e});
   });
-  if(!any){const p=document.createElement("p");p.className="foot";p.textContent=t("none_scheduled");wrap.appendChild(p)}
+  if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
+  if(next){
+    const m=plan.meds.find(x=>x.id===next), s=scheduled(m,selected);
+    const card=el("article",{class:"ecard next"}); card.style.setProperty("--c",cvar(m.color));
+    card.appendChild(el("div",{class:"etop"},[el("span",{class:"etime",text:t("el_next_at",{t:m.time||"--:--"})}),el("span",{class:"eslot",text:tr(m.slotLabel)||""})]));
+    card.appendChild(el("div",{class:"ename",text:medName(m)}));
+    const ds=el("div",{class:"edose",text:doseText(s.text)}); ds.dir=doseDir(ds.textContent); card.appendChild(ds);
+    if(m.instrNote) card.appendChild(el("div",{class:"enote",text:tr(m.instrNote)}));
+    const big=el("button",{type:"button",class:"ebig","aria-label":t("aria_mark",{name:medName(m),dose:doseText(s.text)})}); big.innerHTML=CHECK_SVG; big.appendChild(el("span",{text:t("el_took")}));
+    big.addEventListener("click",()=>takeWithUndo(m,dateKey));
+    const sk=el("button",{type:"button",class:"btn ebtn2",text:t("el_skip")});
+    sk.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"Skipped"});render();saved()});
+    card.append(big,sk);
+    wrap.appendChild(card);
+  }
+  if(later.length){
+    wrap.appendChild(el("h3",{class:"grp",text:t("el_later")}));
+    later.forEach(({m,s,e})=>{
+      const st=effectiveStatus(selected,m);
+      const r=el("div",{class:"erowl"},[el("b",{text:m.time||"--:--"}),dot(m),el("span",{class:"dname"},[el("span",{text:medName(m)}),el("span",{class:"ddose",text:doseDisplay(s)})])]);
+      if(s.kind!=="dose") r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
+      wrap.appendChild(r);
+    });
+  }
+  if(done.length){
+    wrap.appendChild(el("h3",{class:"grp",text:t("done_title")}));
+    done.forEach(({m,e})=>{
+      const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
+      u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});
+      wrap.appendChild(el("div",{class:"erowl done"},[el("b",{text:m.time||"--:--"}),dot(m),el("span",{class:"dname",text:medName(m)+" · "+(e.status==="Taken"?(e.time?t("taken_at",{t:e.time}):t("el_taken")):stShort(e.status))}),u]));
+    });
+  }
 }
 
 function render(){
   applyUi();
   if(!selected) selected=clampDate(new Date());
   selected=clampDate(selected);
-  const title=(isToday(selected)?t("today_prefix"):"")+fmtLong(selected);
-  $("dayTitle").textContent=title; $("dayTitleElder").textContent=title;
+  const dd=atMidnight(selected), diff=daysBetween(new Date(),dd);
+  $("dayTitle").textContent = diff===0?t("today"):diff===-1?t("yesterday"):diff===1?t("tomorrow"):selected.toLocaleDateString(LOCALE(),{weekday:"long"});
+  $("daySub").textContent = selected.toLocaleDateString(LOCALE(),{day:"numeric",month:"long",year:dd.getFullYear()===new Date().getFullYear()?undefined:"numeric"})+(diff!==0?" · "+t("back_today"):"");
   renderWeek(); renderSummary(); renderGuide(); renderSlots(); renderRemindBox();
   // With no medicines yet, the day navigation has nothing to show.
-  document.querySelectorAll("#trackView .nav,#week,#summary").forEach(e=>e.classList.toggle("noplan",!plan.meds.length));
-  $("tagsFoot").hidden=!hasTags();
+  document.querySelectorAll("#trackView .dayline,#week,#summary").forEach(e=>e.classList.toggle("noplan",!plan.meds.length));
+  if(tab==="meds") renderMedsView();
   renderBackupNotice();
   renderQuestions();
   if(notesOpen) renderNotes();
@@ -443,11 +494,46 @@ function render(){
 }
 const hasTags = ()=>plan.meds.some(m=>m.instrNote||m.prefNote||m.openNote||m.phases.some(p=>p.note||p.source==="confirmed"||p.source==="unconfirmed"));
 
+/* ---------- Medicines tab ---------- */
+function medScheduleText(m){
+  const today=atMidnight(new Date());
+  const ph=m.phases.find(p=>{ const a=parseYmd(p.start), b=p.end?parseYmd(p.end):null; return a&&a<=today&&(!b||b>=today); }) || m.phases[m.phases.length-1] || {};
+  const how = ph.pattern==="weekdays"||ph.pattern==="cycle" ? scheduleText(ph) : ph.pattern==="alternate" ? t("pat_alternate") : t("every_day");
+  return [how, m.time||"", tr(m.slotLabel)].filter(Boolean).join(" · ");
+}
+function medCurrentDose(m){
+  const sc=scheduled(m,new Date()); if(sc&&sc.kind==="dose") return doseText(sc.text);
+  const ph=m.phases[m.phases.length-1]; return ph?doseText((ph.doses[0]||"").trim()):"";
+}
+function renderMedsView(){
+  const v=$("medsView"); v.textContent="";
+  const add=el("button",{type:"button",class:"btn primary",text:t("meds_add")}); add.addEventListener("click",startFirstMed);
+  v.appendChild(el("div",{class:"nhead"},[el("h2",{text:t("meds_title"),style:"margin:0"}),add]));
+  if(!plan.meds.length){ renderEmptyPlan(v); return; }
+  const list=el("div",{class:"medlist"});
+  sortedMeds().forEach(m=>{
+    const b=el("button",{type:"button",class:"medcard"});
+    const head=el("span",{class:"mcname"},[el("b",{text:medName(m)})]);
+    const dz=medCurrentDose(m); if(dz){ const d=el("span",{class:"mcdose",text:dz}); d.dir=doseDir(dz); head.appendChild(d); }
+    const body=el("span",{class:"mcbody"},[head,el("span",{class:"mcsched",text:medScheduleText(m)})]);
+    const tags=el("span",{class:"mctags"});
+    if(m.instrNote) tags.appendChild(tagEl("rep",tr(m.instrNote)));
+    if(m.openNote) tags.appendChild(tagEl("unc",tr(m.openNote)));
+    if(m.remind===false) tags.appendChild(tagEl("pref",t("rem_off_short")));
+    if(tags.childNodes.length) body.appendChild(tags);
+    b.append(dot(m),body,el("span",{class:"chevr flipx","aria-hidden":"true",text:"›"}));
+    b.addEventListener("click",()=>openEditor(m.id));
+    list.appendChild(b);
+  });
+  v.appendChild(list);
+  v.appendChild(el("p",{class:"foot center",text:t("meds_hint")}));
+}
+
 /* ---------- Questions for my doctor ---------- */
 function persistQuestions(){ Preferences.set({key:"questions",value:JSON.stringify(questions)}).catch(e=>showStore(t("err_save",{e:(e&&e.message||e)}))); }
 function renderQuestions(){
   const box=$("questionsList"); if(!box) return; box.textContent="";
-  $("questionsCount").textContent=questions.length?" ("+questions.length+")":"";
+  if($("questionsCount")) $("questionsCount").textContent=questions.length?" ("+questions.length+")":"";
   if(!questions.length) box.appendChild(Object.assign(document.createElement("p"),{className:"foot",textContent:t("q_empty")}));
   const ul=document.createElement("ul"); ul.className="qlist";
   questions.forEach((q,i)=>{
@@ -610,9 +696,8 @@ function renderRemindBox(){
   const r=plan.reminders||{};
   const add=(html)=>{const s=document.createElement("span");s.innerHTML=html;box.appendChild(s);return s};
   const btn=(txt,fn)=>{const b=document.createElement("button");b.className="btn";b.type="button";b.textContent=txt;b.addEventListener("click",fn);box.appendChild(b)};
-  box.hidden=guideVisible() || !plan.meds.length;
+  box.hidden=guideVisible() || !plan.meds.length || !NATIVE || $("tabbar").hidden;
   if(box.hidden) return;
-  if(!NATIVE){ add(escapeHtml(t("rb_web"))); return; }
   if(!r.enabled){ add(t("rb_off_html")); btn(t("settings_btn"),openSettings); return; }
   const missing=missingPerms();
   if(missing.length){
@@ -623,7 +708,7 @@ function renderRemindBox(){
   }
   if(remindState.error){ box.classList.add("bad"); add(t("rb_error_html",{e:escapeHtml(remindState.error)})); btn(t("try_again"),scheduleReminders); return; }
   const until=remindState.until?remindState.until.toLocaleDateString(LOCALE(),{weekday:"short",day:"numeric",month:"short"}):null;
-  add(t("rb_on2_html",{lvl:escapeHtml(levelText()),n:Number(r.repeatMin)||10})+escapeHtml(until?t("rb_until",{d:until}):t("rb_none")));
+  box.hidden=true;
 }
 
 /* ---------- Getting-started guide ---------- */
@@ -678,11 +763,11 @@ function renderGuide(){
 let settingsOpen=false, settingsToBackup=false;
 function openSettings(){
   settingsOpen=true; refreshPermissions().then(()=>{ if(settingsOpen) renderSettings(); });
-  $("trackView").hidden=true; $("settingsView").hidden=false; showChrome(false);
+  showOnly("settingsView");
   renderSettings(); window.scrollTo(0,0);
 }
 function closeSettings(){
-  settingsOpen=false; $("settingsView").hidden=true; $("trackView").hidden=false; showChrome(true); render();
+  settingsOpen=false; showOnly(homeView()); render();
 }
 function saveReminders(){ persistPlan(); scheduleReminders(); saved(); renderSettings(); }
 function choiceList(name,ids,value,labelKey,descKey,onPick){
@@ -738,7 +823,7 @@ function renderSettings(){
   }
 
   // Backup
-  const bb=el("button",{type:"button",class:"btn bigbtn",text:t("bk_title")}); bb.addEventListener("click",()=>{ settingsToBackup=true; settingsOpen=false; $("settingsView").hidden=true; openBackup(); });
+  const bb=el("button",{type:"button",class:"btn bigbtn",text:t("bk_title")}); bb.addEventListener("click",()=>{ settingsToBackup=true; settingsOpen=false; openBackup(); });
   card(t("backup_btn"),[el("p",{class:"ed-intro",text:lastBackup?t("bk_last",{d:fmtShort(lastBackup)}):t("bk_none_yet")}),bb]);
 
   // Guide and about
@@ -773,15 +858,16 @@ function checkField(id,label,checked,onChange){
   return el("label",{class:"check",for:id},[cb,document.createTextNode(label)]);
 }
 
-function openEditor(){
+function openEditor(focusId){
   draft=clone(plan); edErrors=[]; confirmAction=null;
   edOpen.clear(); if(draft.meds.length===1) edOpen.add(draft.meds[0].id);
-  $("trackView").hidden=true; $("editView").hidden=false; showChrome(false);
+  if(focusId){ edOpen.add(focusId); }
+  showOnly("editView");
   renderEditor(); window.scrollTo(0,0);
+  if(focusId) setTimeout(()=>{ const i=draft.meds.findIndex(m=>m.id===focusId); const e=document.querySelectorAll("#editView .medbox")[i]; if(e) e.scrollIntoView({block:"start"}); },50);
 }
 function closeEditor(){
-  $("editView").hidden=true; $("trackView").hidden=false; showChrome(true);
-  draft=null; render();
+  draft=null; showOnly(homeView()); render();
 }
 
 const edOpen=new Set();
@@ -997,16 +1083,8 @@ let notesOpen=false;
 const nv={period:"week", from:"", to:"", med:"all", action:"all", notesOnly:false, step:null, lang:null, busy:false, msg:""};
 let audioEl=null, playingId=null;
 
-function openNotes(){
-  notesOpen=true; nv.step=null; nv.msg="";
-  $("trackView").hidden=true; $("notesView").hidden=false; showChrome(false);
-  renderNotes(); window.scrollTo(0,0);
-}
-function closeNotes(){
-  stopAudio(); notesOpen=false;
-  $("notesView").hidden=true; $("trackView").hidden=false; showChrome(true);
-  render();
-}
+function openNotes(){ goTab("notes"); }
+function closeNotes(){ goTab("today"); }
 
 function periodRange(){
   const today=atMidnight(new Date());
@@ -1087,16 +1165,21 @@ function toggleAudio(item,btn){
 function renderNotes(){
   const v=$("notesView"); v.textContent="";
   const head=el("div",{class:"nhead"});
-  const back=el("button",{type:"button",class:"btn",text:t("back")}); back.addEventListener("click",()=>{ if(nv.step){ nv.step=null; renderNotes(); } else closeNotes(); });
-  head.append(el("h2",{text:t("mn_title"),style:"margin:0"}),back);
+  head.appendChild(el("h2",{text:t("mn_title"),style:"margin:0"}));
+  if(nv.step){ const back=el("button",{type:"button",class:"btn",text:t("back")}); back.addEventListener("click",()=>{ nv.step=null; renderNotes(); }); head.appendChild(back); v.appendChild(head); renderShareStep(v); return; }
+  const periods0=[["week","p_week"],["two","p_two"],["all","p_all"],["custom","p_custom"]].map(([k,l])=>[k,t(l)]);
+  const ps=el("select",{id:"nf-period0","aria-label":t("mn_period")}); periods0.forEach(([k,l])=>{ const o=el("option",{value:k,text:l}); if(k===nv.period) o.selected=true; ps.appendChild(o); });
+  ps.addEventListener("change",()=>{ nv.period=ps.value; if(nv.period==="custom"){ nv.showFilters=true; if(!nv.from){ nv.from=ymd(addDays(new Date(),-6)); nv.to=ymd(new Date()); } } renderNotes(); });
+  const nf=(nv.med!=="all"?1:0)+(nv.action!=="all"?1:0)+(nv.notesOnly?1:0);
+  const fb=el("button",{type:"button",class:"btn","aria-expanded":String(!!nv.showFilters),text:t("filter_btn")+(nf?" ("+nf+")":"")});
+  fb.addEventListener("click",()=>{ nv.showFilters=!nv.showFilters; renderNotes(); });
+  head.appendChild(el("div",{class:"row"},[ps,fb]));
   v.appendChild(head);
-  if(nv.step){ renderShareStep(v); return; }
 
-  // Filters
-  const f=el("div",{class:"ed-med filters",style:"--c:var(--slate)"});
+  // Filters, folded behind the Filter button
+  const f=el("div",{class:"ed-med filters",style:"--c:var(--slate)"}); f.hidden=!nv.showFilters;
   const periods=[["week","p_week"],["two","p_two"],["all","p_all"],["custom","p_custom"]].map(([k,l])=>[k,t(l)]);
   const g=el("div",{class:"grid2"});
-  g.appendChild(selectField("nf-period",t("mn_period"),periods,nv.period,x=>{nv.period=x; if(x==="custom"&&!nv.from){ nv.from=ymd(addDays(new Date(),-6)); nv.to=ymd(new Date()); } renderNotes();}));
   g.appendChild(selectField("nf-med",t("mn_med"),[["all",t("mn_all_meds")]].concat(sortedMeds().map(m=>[m.id,medName(m)])),nv.med,x=>{nv.med=x;renderNotes();}));
   g.appendChild(selectField("nf-act",t("mn_action"),[["all",t("a_all")],["taken",t("a_taken")],["skip",t("a_skip")],["snooze",t("a_snooze")],["note",t("a_note")]],nv.action,x=>{nv.action=x;renderNotes();}));
   if(nv.period==="custom"){
@@ -1117,16 +1200,25 @@ function renderNotes(){
   v.appendChild(share);
   if(nv.msg) v.appendChild(el("p",{class:"offline",text:nv.msg}));
 
-  // Summary
-  v.appendChild(el("h3",{text:t("mn_summary"),class:"nsec"}));
+  // Summary: one card per medicine
   const rows=summary(a,b,nv.med);
-  const tw=el("div",{class:"tablewrap"});
-  const tb=el("table",{class:"sumtable"});
-  const hr=el("tr"); [t("sum_med"),t("sum_taken"),t("sum_skipped"),t("sum_snoozed"),t("sum_open")].forEach(h=>hr.appendChild(el("th",{text:h}))); tb.appendChild(hr);
-  rows.forEach(r=>{ const tr_=el("tr"); const c0=el("td",{text:medName(r.med)}); c0.style.setProperty("--c",cvar(r.med.color)); c0.className="medcell";
-    tr_.append(c0,el("td",{text:String(r.taken)}),el("td",{text:String(r.skipped)}),el("td",{text:r.snoozePress?snoozeText(r.snoozeDoses,r.snoozePress):"0"}),el("td",{text:String(r.open)})); tb.appendChild(tr_); });
-  tw.appendChild(tb); v.appendChild(tw);
+  const sl=el("div",{class:"sumlist"});
+  rows.forEach(r=>{
+    const tot=r.taken+r.skipped+r.open;
+    const pc=x=>tot?Math.round(x/tot*100):0;
+    const c=el("div",{class:"sumcard"});
+    c.appendChild(el("div",{class:"sctop"},[dot(r.med),el("b",{text:medName(r.med)}),el("span",{class:"scn",text:tot?t("sum_of",{n:r.taken,total:tot}):"—"})]));
+    c.appendChild(el("div",{class:"scbar"},[el("span",{class:"tk",style:"width:"+pc(r.taken)+"%"}),el("span",{class:"sk",style:"width:"+pc(r.skipped)+"%"})]));
+    c.appendChild(el("div",{class:"scline",text:t("sum_line",{tk:r.taken,sk:r.skipped,op:r.open})+(r.snoozePress?" · "+t("sum_snoozed")+": "+snoozeText(r.snoozeDoses,r.snoozePress):"")}));
+    sl.appendChild(c);
+  });
+  v.appendChild(sl);
   v.appendChild(el("p",{class:"foot",text:t("sum_note")}));
+
+  // Questions for my doctor
+  v.appendChild(el("h3",{class:"nsec"},[el("span",{text:t("q_title")}),el("span",{id:"questionsCount"})]));
+  v.appendChild(el("div",{id:"questionsList"}));
+  setTimeout(renderQuestions,0);
 
   // Timeline
   v.appendChild(el("h3",{text:t("mn_timeline"),class:"nsec"}));
@@ -1135,6 +1227,8 @@ function renderNotes(){
   if(nv.notesOnly) items=items.filter(x=>x.note||x.audio);
   if(!items.length){ v.appendChild(el("p",{class:"foot",text:t("mn_empty")})); return; }
   const list=el("div",{class:"tl"});
+  const shown=nv.tlShow||10, total=items.length;
+  items=items.slice(0,shown);
   items.forEach(x=>{
     const m=medById(x.med);
     const card=el("article",{class:"tlcard"}); card.style.setProperty("--c",cvar(m&&m.color));
@@ -1154,6 +1248,7 @@ function renderNotes(){
     list.appendChild(card);
   });
   v.appendChild(list);
+  if(total>shown){ const mb=el("button",{type:"button",class:"btn",text:t("show_more",{n:total-shown})}); mb.addEventListener("click",()=>{ nv.tlShow=shown+20; renderNotes(); }); v.appendChild(mb); }
 }
 
 // One choice per screen: language, then (if there are voice notes) PDF or ZIP.
@@ -1303,15 +1398,13 @@ function renderBackupNotice(){
 
 function openBackup(){
   backupOpen=true; bk.step="home"; bk.msg=""; bk.password=""; bk.data=null;
-  $("trackView").hidden=true; $("backupView").hidden=false; showChrome(false);
+  showOnly("backupView");
   refreshSafety().then(renderBackup); renderBackup(); window.scrollTo(0,0);
 }
 function closeBackup(){
   backupOpen=false; bk.password=""; bk.data=null;
-  $("backupView").hidden=true;
   if(settingsToBackup){ settingsToBackup=false; render(); openSettings(); return; }
-  $("trackView").hidden=false; showChrome(true);
-  render();
+  showOnly(homeView()); render();
 }
 async function refreshSafety(){ if(!NATIVE) return; try{ const r=await DoseAlarm.safetyCopyInfo(); bk.safety=r.exists?new Date(r.time):null; }catch(_){ bk.safety=null; } }
 function bkMsg(key,bad,vars){ bk.msg=t(key,vars); bk.msgBad=!!bad; }
@@ -1447,7 +1540,7 @@ async function doRestore(withSafety){
     bkMsg("bk_restored"); saved("bk_restored");
     scheduleReminders();
   }catch(e){ bk.step="home"; bkMsg("bk_fail",true,{e:(e&&e.message||e)}); }
-  render(); if(backupOpen){ $("trackView").hidden=true; renderBackup(); }
+  render(); if(backupOpen){ showOnly("backupView"); renderBackup(); }
 }
 
 async function undoRestore(){
@@ -1462,15 +1555,11 @@ async function undoRestore(){
 
 /* ---------- Start ---------- */
 async function start(){
-  $("editBtn").addEventListener("click",openEditor);
   $("settingsBtn").addEventListener("click",openSettings);
-  $("notesBtn").addEventListener("click",openNotes);
-  $("prevWeek").addEventListener("click",()=>{selected=clampDate(addDays(weekStart(selected),-7));render()});
-  $("nextWeek").addEventListener("click",()=>{selected=clampDate(addDays(weekStart(selected),7));render()});
-  $("todayBtn").addEventListener("click",()=>{selected=clampDate(new Date());render()});
+  document.querySelectorAll("#tabbar button").forEach(b=>b.addEventListener("click",()=>goTab(b.dataset.tab)));
   $("prevDay").addEventListener("click",()=>{selected=clampDate(addDays(selected,-1));render()});
   $("nextDay").addEventListener("click",()=>{selected=clampDate(addDays(selected,1));render()});
-  $("todayBtnElder").addEventListener("click",()=>{selected=clampDate(new Date());render()});
+  $("dayBtn").addEventListener("click",()=>{selected=clampDate(new Date());render()});
 
   await loadState();
   await loadBackupInfo();
@@ -1480,6 +1569,7 @@ async function start(){
   }
   await refreshPermissions();
   await takeNativeActions();
+  showOnly("trackView");
   render();
   scheduleReminders();
 
@@ -1487,7 +1577,7 @@ async function start(){
     App.addListener("resume", async ()=>{
       await refreshPermissions();
       await takeNativeActions();
-      if(!draft && !backupOpen){ selected=clampDate(new Date()); render(); }
+      if(!draft && !backupOpen && !settingsOpen){ selected=clampDate(new Date()); render(); }
       else if(settingsOpen) renderSettings();
       scheduleReminders();
     });

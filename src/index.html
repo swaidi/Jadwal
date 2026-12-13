@@ -13,13 +13,8 @@
     <div>
       <div class="brand"><svg class="brand-icon" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#2A62B8"/><rect x="19" y="25" width="62" height="54" rx="10" fill="#FFFFFF"/><path d="M19 35a10 10 0 0 1 10-10h42a10 10 0 0 1 10 10v5H19z" fill="#CFDFF7"/><rect x="31" y="17" width="6" height="14" rx="3" fill="#FFFFFF"/><rect x="63" y="17" width="6" height="14" rx="3" fill="#FFFFFF"/><circle cx="34" cy="52" r="4.5" fill="#CFDFF7"/><circle cx="50" cy="52" r="4.5" fill="#CFDFF7"/><circle cx="66" cy="52" r="4.5" fill="#CFDFF7"/><g transform="rotate(-10 50 66)"><path d="M50 58.5h-13a7.5 7.5 0 0 0 0 15h13z" fill="#2A62B8"/><path d="M50 58.5h13a7.5 7.5 0 0 1 0 15H50z" fill="#E8833A"/></g></svg><h1 data-i18n="app_title">Jadwal</h1></div>
     </div>
-    <button class="btn" id="settingsBtn" type="button" data-i18n="settings_btn">⚙ Settings</button>
+    <button class="iconbtn" id="settingsBtn" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </header>
-
-  <div class="mainnav" id="settingsRow">
-    <button class="navbtn" id="editBtn" type="button" data-i18n="edit_plan">💊 My medicines</button>
-    <button class="navbtn notes" id="notesBtn" type="button" data-i18n="notes_btn">📋 My Notes</button>
-  </div>
 
   <div class="banner" id="banner"></div>
 
@@ -29,35 +24,27 @@
 
   <main id="trackView" class="stack">
     <section class="guide" id="guide" hidden aria-label="Getting started"></section>
-    <div class="nav elder-hide">
-      <button class="btn" id="prevWeek" data-i18n="prev_week">‹ Week</button>
-      <h2 id="dayTitle">—</h2>
-      <button class="btn" id="todayBtn" data-i18n="today">Today</button>
-      <button class="btn" id="nextWeek" data-i18n="next_week">Week ›</button>
+    <div class="dayline">
+      <button class="iconbtn" id="prevDay" type="button" aria-label="Previous day"><span class="flipx">‹</span></button>
+      <button class="daybtn2" id="dayBtn" type="button"><b id="dayTitle">Today</b><small id="daySub"></small></button>
+      <button class="iconbtn" id="nextDay" type="button" aria-label="Next day"><span class="flipx">›</span></button>
     </div>
-    <div class="nav elder-only">
-      <h2 id="dayTitleElder">—</h2>
-      <button class="btn" id="prevDay" data-i18n="prev_day">‹ Previous day</button>
-      <button class="btn" id="todayBtnElder" data-i18n="today">Today</button>
-      <button class="btn" id="nextDay" data-i18n="next_day">Next day ›</button>
-    </div>
-    <div class="week elder-hide" id="week" role="group" aria-label="Days of the week"></div>
-    <div class="summary" id="summary"></div>
+    <div class="week2 elder-hide" id="week" role="group" aria-label="Days of the week"></div>
+    <div class="progress" id="summary"></div>
     <section class="slots" id="slots" aria-label="Doses for the selected day"></section>
-
-    <details class="open-items" id="questionsBox">
-      <summary><span data-i18n="q_title"></span><span id="questionsCount"></span></summary>
-      <div id="questionsList"></div>
-    </details>
-
-    <p class="foot elder-hide" id="tagsFoot" data-i18n-html="tags_html" hidden></p>
   </main>
 
+  <section id="medsView" class="stack" hidden aria-label="Medicines"></section>
   <section id="editView" class="stack" hidden aria-label="Edit plan"></section>
   <section id="notesView" class="stack" hidden aria-label="My Notes"></section>
   <section id="backupView" class="stack" hidden aria-label="Backup and restore"></section>
   <section id="settingsView" class="stack" hidden aria-label="Settings"></section>
 </div>
+<nav class="tabbar" id="tabbar" aria-label="Main">
+  <button type="button" data-tab="today"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span data-i18n="tab_today">Today</span></button>
+  <button type="button" data-tab="meds"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="9" width="18" height="7" rx="3.5" transform="rotate(-35 12 12.5)"/><path d="M9.5 8.3l3.9 5.6"/></svg><span data-i18n="tab_meds">Medicines</span></button>
+  <button type="button" data-tab="notes"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7"/></svg><span data-i18n="tab_notes">Notes</span></button>
+</nav>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="app.js"></script>
 </body>

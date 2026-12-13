@@ -367,3 +367,33 @@ Object.assign(STR.ar, {
   sch_weekly:"أسبوعياً يوم {d}", sch_cycle:"{on} أخذ، {off} توقف",
   v_days:"{m}: اختر يوماً واحداً على الأقل.", v_cycle:"{m}: أيام الأخذ من 1 إلى 60، وأيام التوقف من 0 إلى 60."
 });
+
+// Redesign: tabs, Today screen, Medicines tab, Notes summary
+Object.assign(STR.en, {
+  tab_today:"Today", tab_meds:"Medicines", tab_notes:"Notes", aria_tabs:"Main sections",
+  aria_prev_day:"Previous day", aria_next_day:"Next day",
+  yesterday:"Yesterday", tomorrow:"Tomorrow", back_today:"tap for today",
+  in_min:"in {n} min", in_h:"in {h} h {m} min", now_due:"now", late_min:"{n} min late", late_h:"{h} h {m} min late", show_more:"Show more ({n})",
+  prog:"{n} of {total} taken", prog_skipped:"· {n} skipped", next_at:"Next at {t}", all_done:"All done for today",
+  next_dose:"Next dose", take:"Take", more:"More", less:"Less",
+  per_morning:"Morning", per_afternoon:"Afternoon", per_evening:"Evening", per_night:"Night", done_title:"Done",
+  taken_at:"taken {t}", taken_toast:"{name} marked as taken", undo:"Undo",
+  el_next_at:"Next · {t}", el_later:"Later today",
+  meds_title:"Medicines", meds_add:"+ Add", meds_hint:"Tap a medicine to change its dose, time or schedule.", every_day:"Every day",
+  mn_title:"Notes", filter_btn:"Filter",
+  sum_of:"{n} of {total} taken", sum_line:"Taken {tk} · Skipped {sk} · Not logged {op}"
+});
+Object.assign(STR.ar, {
+  tab_today:"اليوم", tab_meds:"الأدوية", tab_notes:"الملاحظات", aria_tabs:"الأقسام الرئيسية",
+  aria_prev_day:"اليوم السابق", aria_next_day:"اليوم التالي",
+  yesterday:"أمس", tomorrow:"غداً", back_today:"اضغط للعودة إلى اليوم",
+  in_min:"بعد {n} دقيقة", in_h:"بعد {h} س {m} د", now_due:"الآن", late_min:"متأخر {n} دقيقة", late_h:"متأخر {h} س {m} د", show_more:"عرض المزيد ({n})",
+  prog:"أُخذ {n} من {total}", prog_skipped:"· تُخطي {n}", next_at:"التالي {t}", all_done:"اكتملت جرعات اليوم",
+  next_dose:"الجرعة التالية", take:"أخذته", more:"المزيد", less:"أقل",
+  per_morning:"الصباح", per_afternoon:"الظهر", per_evening:"المساء", per_night:"الليل", done_title:"تم",
+  taken_at:"أُخذ {t}", taken_toast:"سُجّل أخذ {name}", undo:"تراجع",
+  el_next_at:"التالي · {t}", el_later:"لاحقاً اليوم",
+  meds_title:"الأدوية", meds_add:"+ إضافة", meds_hint:"اضغط على الدواء لتغيير جرعته أو وقته أو جدوله.", every_day:"يومياً",
+  mn_title:"الملاحظات", filter_btn:"تصفية",
+  sum_of:"أُخذ {n} من {total}", sum_line:"أُخذ {tk} · تُخطي {sk} · غير مسجّل {op}"
+});
