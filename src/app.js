@@ -53,6 +53,7 @@ async function loadState(){
     const q=await Preferences.get({key:"questions"});
     if(q.value){ const v=JSON.parse(q.value); if(Array.isArray(v)) questions=v.filter(x=>typeof x==="string"); }
     plan.meds.forEach(m=>{ if(m.remind===undefined) m.remind=true; });
+    if(migratePlan(plan,questions)){ await persistPlan(); persistQuestions(); }
     const l=await Preferences.get({key:"logs"});
     if(l.value){ logs=JSON.parse(l.value)||{}; }
     const ev=await Preferences.get({key:"events"});
@@ -83,6 +84,29 @@ function addEvent(ev){
 }
 function persistUi(){ return Preferences.set({key:"ui",value:JSON.stringify(ui)}).catch(()=>{}); }
 
+/* ---------- Older data ----------
+   1.0.9 keeps fewer fields per medicine. Older fields are moved, never lost:
+   time label → start of Instructions; generic name, timing note and "confirmed" → Note;
+   unconfirmed point → Questions for my doctor. Returns true if anything changed. */
+function migratePlan(p,qs){
+  let changed=false;
+  (p.meds||[]).forEach(m=>{
+    const has=k=>m[k]!==undefined;
+    if(!["slotLabel","generic","prefNote","openNote","timeConfirmed"].some(has)) return;
+    changed=true;
+    const s=v=>(typeof v==="string"?v.trim():"");
+    if(s(m.slotLabel)) m.instrNote=[s(m.slotLabel),s(m.instrNote)].filter(Boolean).join(" · ");
+    const lines=[s(m.note)];
+    if(s(m.generic)) lines.push(t("mig_generic",{g:s(m.generic)}));
+    if(s(m.prefNote)) lines.push(s(m.prefNote));
+    if(m.timeConfirmed) lines.push(t("mig_confirmed"));
+    m.note=lines.filter(Boolean).join("\n");
+    if(s(m.openNote)&&qs){ const q=(s(m.name)?s(m.name)+": ":"")+s(m.openNote); if(!qs.includes(q)) qs.push(q); }
+    ["slotLabel","generic","prefNote","openNote","timeConfirmed"].forEach(k=>delete m[k]);
+  });
+  return changed;
+}
+
 /* ---------- Dates and schedule ---------- */
 function parseYmd(s){ if(!/^\d{4}-\d{2}-\d{2}$/.test(s||"")) return null; const [y,m,d]=s.split("-").map(Number); return new Date(y,m-1,d); }
 function ymd(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
@@ -91,7 +115,15 @@ function daysBetween(a,b){return Math.round((atMidnight(b)-atMidnight(a))/DAY)}
 function addDays(d,n){return new Date(d.getFullYear(),d.getMonth(),d.getDate()+n)}
 const START = ()=>parseYmd(plan.start), END = ()=>parseYmd(plan.end);
 function clampDate(d){if(d<START())return START();if(d>END())return END();return atMidnight(d)}
-const sortedMeds = ()=>plan.meds.slice().sort((a,b)=>(a.time||"").localeCompare(b.time||""));
+// A medicine can have a different time on some weekdays (m.dayTimes, 0 = Sunday).
+function timeOn(m,d){ const x=m.dayTimes&&d?m.dayTimes[d.getDay()]:""; return x||m.time||""; }
+const sortedMeds = day=>{ const d=day||(selected)||new Date(); return plan.meds.slice().sort((a,b)=>timeOn(a,d).localeCompare(timeOn(b,d))); };
+// "08:00 (Fri, Sat 10:00)": the main time plus the days that differ.
+function timeText(m){
+  const by={}; Object.keys(m.dayTimes||{}).map(Number).sort().forEach(i=>{ const v=m.dayTimes[i]; if(v&&v!==m.time) (by[v]=by[v]||[]).push(i); });
+  const extra=Object.keys(by).sort().map(v=>by[v].map(i=>wdName(i)).join(AR()?"، ":", ")+" "+v).join("; ");
+  return (m.time||"")+(extra?" ("+extra+")":"");
+}
 const hhmm = d=>String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
 
 function scheduled(med, d){
@@ -274,7 +306,7 @@ function renderSummary(){
   plan.meds.forEach(m=>{ const sc=scheduled(m,selected); if(!sc||sc.kind!=="dose") return; due++; const st=(entry(selected,m.id)||{}).status; if(st==="Taken") taken++; else if(st==="Skipped") skipped++; });
   s.hidden=!due; if(!due) return;
   const next=nextDueId(), nm=next&&plan.meds.find(m=>m.id===next);
-  const right = !isToday(selected) ? "" : nm ? t("next_at",{t:nm.time||"--:--"}) : (taken+skipped>=due ? t("all_done") : "");
+  const right = !isToday(selected) ? "" : nm ? t("next_at",{t:timeOn(nm,selected)||"--:--"}) : (taken+skipped>=due ? t("all_done") : "");
   const top=el("div",{class:"ptop"},[el("span",{},[el("b",{text:t("prog",{n:taken,total:due})}),document.createTextNode(skipped?" "+t("prog_skipped",{n:skipped}):"")]),el("span",{class:"pnext",text:right})]);
   const bar=el("div",{class:"pbar"},[el("span",{style:"width:"+Math.round(taken/due*100)+"%"})]);
   s.append(top,bar);
@@ -303,11 +335,13 @@ function renderEmptyPlan(wrap){
 }
 function newMed(list){
   const used=(list||[]).map(m=>m.color), color=["blue","teal","orange","purple","rose","slate"].find(c=>!used.includes(c))||"blue";
-  return {id:"m"+Date.now().toString(36),name:"",generic:"",time:"",slotLabel:"",color,remind:true,instrNote:"",prefNote:"",openNote:"",timeConfirmed:false,sound:"",display:"",
+  return {id:"m"+Date.now().toString(36),name:"",time:"",color,remind:true,instrNote:"",note:"",sound:"",display:"",
     phases:[{start:ymd(new Date()),end:"",pattern:"daily",doses:[""],note:"",source:"reported"}]};
 }
-function startFirstMed(){ openEditor(); addDraftMed(); }
+function startFirstMed(){ openEditor(); }
 
+// Colored badge for each medicine card (its color is the medicine's color).
+const PILL_SVG='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><rect x="3" y="9" width="18" height="7" rx="3.5" transform="rotate(-35 12 12.5)"/><path d="M9.5 8.3l3.9 5.6"/></svg>';
 const CHECK_SVG='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
 const PERIODS=[["morning",5*60,12*60],["afternoon",12*60,17*60],["evening",17*60,21*60],["night",21*60,29*60]];
 function periodOf(hm){ let x=minsOf(hm); if(x==null) return "morning"; if(x<5*60) x+=24*60; return (PERIODS.find(p=>x>=p[1]&&x<p[2])||PERIODS[0])[0]; }
@@ -321,9 +355,8 @@ function detailEl(m,s,e,st,dateKey){
   const addMeta=(kind,labelKey,txt)=>{ if(!txt) return; const p=el("div"); p.append(tagEl(kind,t(labelKey)),document.createTextNode(txt)); meta.appendChild(p); };
   const st2=SRC_TAG[s.source]||SRC_TAG.reported;
   if(s.note) addMeta(st2[0],st2[1],tr(s.note));
-  addMeta(m.timeConfirmed?"conf":"rep", m.timeConfirmed?"tag_conf":"tag_rep", tr(m.instrNote));
-  addMeta(m.timeConfirmed?"conf":"pref", m.timeConfirmed?"tag_conf":"tag_pref", tr(m.prefNote));
-  addMeta("unc","tag_unc", tr(m.openNote));
+  addMeta("rep","tag_rep", tr(m.instrNote));
+  addMeta("pref","tag_note", tr(m.note));
   if(m.remind===false) meta.appendChild(el("div",{text:t("rem_off_med")}));
   const status=el("div",{class:"status",role:"group","aria-label":t("aria_status",{name:nmText})});
   STATUSES.forEach(o=>{
@@ -372,18 +405,18 @@ function renderSlots(){
     const st=effectiveStatus(selected,m);
     const item={m,s,e,st};
     if(m.id===next) return;
-    if(e.status) done.push(item); else (groups[periodOf(m.time)]=groups[periodOf(m.time)]||[]).push(item);
+    if(e.status) done.push(item); else { const pp=periodOf(timeOn(m,selected)); (groups[pp]=groups[pp]||[]).push(item); }
   });
   if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
 
   if(next){
     const m=plan.meds.find(x=>x.id===next), s=scheduled(m,selected), e=entry(selected,m.id)||{};
     const card=el("article",{class:"nextcard"}); card.style.setProperty("--c",cvar(m.color));
-    card.appendChild(el("div",{class:"nhd"},[el("span",{class:"nlabel",text:t("next_dose")}),el("span",{text:(m.time||"--:--")+" · "+untilText(m.time)})]));
+    card.appendChild(el("div",{class:"nhd"},[el("span",{class:"nlabel",text:t("next_dose")}),el("span",{text:(timeOn(m,selected)||"--:--")+" · "+untilText(timeOn(m,selected))})]));
     const nmRow=el("div",{class:"nname"},[dot(m),el("span",{text:medName(m)})]);
     const ds=el("span",{class:"ndose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nmRow.appendChild(ds);
     card.appendChild(nmRow);
-    const sub=[tr(m.slotLabel),tr(m.instrNote)].filter(Boolean).join(" · ");
+    const sub=tr(m.instrNote);
     if(sub) card.appendChild(el("div",{class:"nsub",text:sub}));
     const take=el("button",{type:"button",class:"takebtn","aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})});
     take.innerHTML=CHECK_SVG; take.appendChild(el("span",{text:t("take")}));
@@ -400,7 +433,7 @@ function renderSlots(){
     const {m,s,e,st}=it; const isOpen=openRows.has(m.id);
     const r=el("article",{class:"drow"+(isDone?" done":"")});
     const main=el("button",{type:"button",class:"dmain","aria-expanded":String(isOpen)});
-    main.append(el("span",{class:"dtime",text:m.time||"--:--"}),dot(m));
+    main.append(el("span",{class:"dtime",text:timeOn(m,selected)||"--:--"}),dot(m));
     const nm=el("span",{class:"dname"},[el("span",{text:medName(m)})]);
     const ds=el("span",{class:"ddose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nm.appendChild(ds);
     main.appendChild(nm);
@@ -445,7 +478,7 @@ function renderElderSlots(){
   if(next){
     const m=plan.meds.find(x=>x.id===next), s=scheduled(m,selected);
     const card=el("article",{class:"ecard next"}); card.style.setProperty("--c",cvar(m.color));
-    card.appendChild(el("div",{class:"etop"},[el("span",{class:"etime",text:t("el_next_at",{t:m.time||"--:--"})}),el("span",{class:"eslot",text:tr(m.slotLabel)||""})]));
+    card.appendChild(el("div",{class:"etop"},[el("span",{class:"etime",text:t("el_next_at",{t:timeOn(m,selected)||"--:--"})})]));
     card.appendChild(el("div",{class:"ename",text:medName(m)}));
     const ds=el("div",{class:"edose",text:doseText(s.text)}); ds.dir=doseDir(ds.textContent); card.appendChild(ds);
     if(m.instrNote) card.appendChild(el("div",{class:"enote",text:tr(m.instrNote)}));
@@ -460,7 +493,7 @@ function renderElderSlots(){
     wrap.appendChild(el("h3",{class:"grp",text:t("el_later")}));
     later.forEach(({m,s,e})=>{
       const st=effectiveStatus(selected,m);
-      const r=el("div",{class:"erowl"},[el("b",{text:m.time||"--:--"}),dot(m),el("span",{class:"dname"},[el("span",{text:medName(m)}),el("span",{class:"ddose",text:doseDisplay(s)})])]);
+      const r=el("div",{class:"erowl"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname"},[el("span",{text:medName(m)}),el("span",{class:"ddose",text:doseDisplay(s)})])]);
       if(s.kind!=="dose") r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
       wrap.appendChild(r);
     });
@@ -470,7 +503,7 @@ function renderElderSlots(){
     done.forEach(({m,e})=>{
       const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
       u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});
-      wrap.appendChild(el("div",{class:"erowl done"},[el("b",{text:m.time||"--:--"}),dot(m),el("span",{class:"dname",text:medName(m)+" · "+(e.status==="Taken"?(e.time?t("taken_at",{t:e.time}):t("el_taken")):stShort(e.status))}),u]));
+      wrap.appendChild(el("div",{class:"erowl done"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname",text:medName(m)+" · "+(e.status==="Taken"?(e.time?t("taken_at",{t:e.time}):t("el_taken")):stShort(e.status))}),u]));
     });
   }
 }
@@ -492,14 +525,14 @@ function render(){
   if(backupOpen) renderBackup();
   if(settingsOpen) renderSettings();
 }
-const hasTags = ()=>plan.meds.some(m=>m.instrNote||m.prefNote||m.openNote||m.phases.some(p=>p.note||p.source==="confirmed"||p.source==="unconfirmed"));
+const hasTags = ()=>plan.meds.some(m=>m.instrNote||m.note||m.phases.some(p=>p.note||p.source==="confirmed"||p.source==="unconfirmed"));
 
 /* ---------- Medicines tab ---------- */
 function medScheduleText(m){
   const today=atMidnight(new Date());
   const ph=m.phases.find(p=>{ const a=parseYmd(p.start), b=p.end?parseYmd(p.end):null; return a&&a<=today&&(!b||b>=today); }) || m.phases[m.phases.length-1] || {};
   const how = ph.pattern==="weekdays"||ph.pattern==="cycle" ? scheduleText(ph) : ph.pattern==="alternate" ? t("pat_alternate") : t("every_day");
-  return [how, m.time||"", tr(m.slotLabel)].filter(Boolean).join(" · ");
+  return [how, timeText(m)].filter(Boolean).join(" · ");
 }
 function medCurrentDose(m){
   const sc=scheduled(m,new Date()); if(sc&&sc.kind==="dose") return doseText(sc.text);
@@ -512,18 +545,21 @@ function renderMedsView(){
   if(!plan.meds.length){ renderEmptyPlan(v); return; }
   const list=el("div",{class:"medlist"});
   sortedMeds().forEach(m=>{
-    const b=el("button",{type:"button",class:"medcard"});
+    const b=el("button",{type:"button",class:"medmain"});
     const head=el("span",{class:"mcname"},[el("b",{text:medName(m)})]);
     const dz=medCurrentDose(m); if(dz){ const d=el("span",{class:"mcdose",text:dz}); d.dir=doseDir(dz); head.appendChild(d); }
+    const badge=el("span",{class:"mcbadge","aria-hidden":"true"}); badge.innerHTML=PILL_SVG;
     const body=el("span",{class:"mcbody"},[head,el("span",{class:"mcsched",text:medScheduleText(m)})]);
     const tags=el("span",{class:"mctags"});
     if(m.instrNote) tags.appendChild(tagEl("rep",tr(m.instrNote)));
-    if(m.openNote) tags.appendChild(tagEl("unc",tr(m.openNote)));
     if(m.remind===false) tags.appendChild(tagEl("pref",t("rem_off_short")));
     if(tags.childNodes.length) body.appendChild(tags);
-    b.append(dot(m),body,el("span",{class:"chevr flipx","aria-hidden":"true",text:"›"}));
+    b.append(badge,body);
     b.addEventListener("click",()=>openEditor(m.id));
-    list.appendChild(b);
+    const mb=el("button",{type:"button",class:"medmenu","aria-label":t("aria_medmenu",{name:medName(m)}),text:"⋯"});
+    mb.addEventListener("click",()=>medMenu(m));
+    const card=el("article",{class:"medcard"},[b,mb]); card.style.setProperty("--c",cvar(m.color));
+    list.appendChild(card);
   });
   v.appendChild(list);
   v.appendChild(el("p",{class:"foot center",text:t("meds_hint")}));
@@ -583,22 +619,23 @@ function buildReminderList(now){
     if(day<START()||day>END()) continue;
     const dk=ymd(day);
     for(const m of sortedMeds()){
-      if(m.remind===false || !/^\d{2}:\d{2}$/.test(m.time||"")) continue;
+      const tm=timeOn(m,day);
+      if(m.remind===false || !/^\d{2}:\d{2}$/.test(tm)) continue;
       const s=scheduled(m,day); if(!s || s.kind==="none") continue;
       const e=logs[dk+"_"+m.id]; if(e && e.status) continue;
-      const [hh,mm]=m.time.split(":").map(Number);
+      const [hh,mm]=tm.split(":").map(Number);
       const base=new Date(day.getFullYear(),day.getMonth(),day.getDate(),hh,mm,0,0);
       const name=tr(m.name)||t("medicine");
       const unknown=s.kind==="unknown";
       const stopMin=unknown?0:stop;
       if(base.getTime()+stopMin*60000 < now.getTime()-60000) continue;
       const dose=unknown?t("al_no_dose"):doseText(s.text);
-      const slot=tr(m.slotLabel), ins=tr(m.instrNote);
+      const ins=tr(m.instrNote);
       list.push({key:dk+"_"+m.id, base:base.getTime(), stopMin,
         title: unknown?t("al_confirm_title",{name}):(name+" "+dose),
         name, dose,
-        body: unknown?t("al_confirm_body",{name}):((slot?slot+". ":"")+(ins?ins+". ":"")+t("al_body_end")),
-        due: m.time, canSkip: !unknown,
+        body: unknown?t("al_confirm_body",{name}):((ins?ins+". ":"")+t("al_body_end")),
+        due: tm, canSkip: !unknown,
         sound: SOUND_IDS.includes(m.sound)?m.sound:(r.sound||"normal"), display: DISPLAY_IDS.includes(m.display)?m.display:(r.display||"full")});
       if(!lastDay || day>lastDay) lastDay=day;
     }
@@ -762,7 +799,7 @@ function renderGuide(){
 /* ---------- Settings ---------- */
 let settingsOpen=false, settingsToBackup=false;
 function openSettings(){
-  settingsOpen=true; refreshPermissions().then(()=>{ if(settingsOpen) renderSettings(); });
+  settingsOpen=true; if(!settingsToBackup) setPage="main"; refreshPermissions().then(()=>{ if(settingsOpen) renderSettings(); });
   showOnly("settingsView");
   renderSettings(); window.scrollTo(0,0);
 }
@@ -784,56 +821,117 @@ function minuteSelect(id,label,value,options,fmt,onChange){
   const opts=options.slice(); if(!opts.includes(value)) opts.push(value); opts.sort((a,b)=>a-b);
   return selectField(id,label,opts.map(v=>[String(v),fmt(v)]),String(value),x=>onChange(Number(x)));
 }
+/* Settings: a short list; each row opens its own small page.
+   setPage: main | lang | theme | alerts | snd | dsp | rep | stop | about */
+let setPage="main";
+const SET_PARENT={lang:"main",theme:"main",alerts:"main",about:"main",snd:"alerts",dsp:"alerts",rep:"alerts",stop:"alerts"};
+function settingsBack(){ if(setPage==="main") closeSettings(); else { setPage=SET_PARENT[setPage]||"main"; renderSettings(); window.scrollTo(0,0); } }
 function renderSettings(){
   const v=$("settingsView"); v.textContent="";
-  const back=el("button",{type:"button",class:"btn",text:t("back")}); back.addEventListener("click",closeSettings);
-  v.appendChild(el("div",{class:"nhead"},[el("h2",{text:t("settings_title"),style:"margin:0"}),back]));
-  const card=(title,kids)=>{ const c=el("div",{class:"ed-med setcard",style:"--c:var(--blue)"},[el("h3",{text:title})]); kids.forEach(k=>k&&c.appendChild(k)); v.appendChild(c); return c; };
-  const toggle=(txt,on,fn)=>{ const b=el("button",{type:"button",class:"toggle-btn","aria-pressed":String(!!on),text:txt}); b.addEventListener("click",fn); return b; };
-
-  // Language and display
-  card(t("set_lang"),[el("div",{class:"row"},[
-    toggle("English",!AR(),()=>{ ui.lang="en"; persistUi(); render(); scheduleReminders(); }),
-    toggle("العربية",AR(),()=>{ ui.lang="ar"; persistUi(); render(); scheduleReminders(); })])]);
-  card(t("set_theme"),[el("div",{class:"row"},THEME_IDS.map(id=>
-    toggle(t("th_"+id),ui.theme===id,()=>{ ui.theme=id; persistUi(); render(); scheduleReminders(); })))]);
-  card(t("set_elder"),[el("p",{class:"ed-intro",text:t("set_elder_hint")}),el("div",{class:"row"},[
-    toggle(t("off"),!ui.elderly,()=>{ ui.elderly=false; persistUi(); render(); scheduleReminders(); }),
-    toggle(t("on"),ui.elderly,()=>{ ui.elderly=true; persistUi(); render(); scheduleReminders(); })])]);
-
-  // Alerts
+  const titles={main:"settings_title",lang:"set_lang",theme:"set_theme",alerts:"set_alerts",snd:"set_sound",dsp:"set_display",rep:"ed_rep",stop:"ed_stop",about:"set_about"};
+  const back=el("button",{type:"button",class:"backbtn"},[el("span",{class:"flipx",text:"‹"}),document.createTextNode(" "+t("back_plain"))]);
+  back.addEventListener("click",settingsBack);
+  v.appendChild(el("div",{class:"edhead"},[back,el("h2",{text:t(titles[setPage]||"settings_title")})]));
+  const list=el("div",{class:"setlist"}); v.appendChild(list);
+  const go=pg=>()=>{ setPage=pg; renderSettings(); window.scrollTo(0,0); };
+  const row=(label,value,fn)=>{ const b=el("button",{type:"button",class:"setrow"},[el("span",{class:"sl",text:label}),el("span",{class:"sv",text:value||""}),el("span",{class:"chevr flipx","aria-hidden":"true",text:"›"})]); b.addEventListener("click",fn); list.appendChild(b); return b; };
+  const sw=(label,on,fn,hint)=>{ const b=el("button",{type:"button",class:"setrow",role:"switch","aria-checked":String(!!on)},[el("span",{class:"sl"},[el("span",{text:label}),hint?el("small",{text:hint}):null]),el("span",{class:"switch"+(on?" on":"")})]); b.addEventListener("click",fn); list.appendChild(b); return b; };
+  // A picker page: one row per choice, a tick on the chosen one, back after picking.
+  const pick=(opts,value,fn)=>opts.forEach(([id,label,desc])=>{
+    const on=String(id)===String(value);
+    const b=el("button",{type:"button",class:"setrow pick",role:"radio","aria-checked":String(on)},[el("span",{class:"sl"},[el("span",{text:label}),desc?el("small",{text:desc}):null]),el("span",{class:"tickmark",text:on?"✓":""})]);
+    b.addEventListener("click",()=>{ fn(id); settingsBack(); }); list.appendChild(b);
+  });
+  const uiChange=()=>{ persistUi(); render(); scheduleReminders(); };
   const r=plan.reminders;
-  const al=card(t("set_alerts"),[checkField("set-rem",t("ed_rem_on"),r.enabled,x=>{ r.enabled=x; saveReminders(); })]);
-  if(r.enabled){
-    al.appendChild(el("div",{class:"lbl",text:t("set_sound")}));
-    al.appendChild(choiceList("snd",SOUND_IDS,r.sound||"normal","snd_","snd_d_",x=>{ r.sound=x; saveReminders(); }));
-    al.appendChild(el("div",{class:"lbl",text:t("set_display")}));
-    al.appendChild(choiceList("dsp",DISPLAY_IDS,r.display||"full","dsp_","dsp_d_",x=>{ r.display=x; saveReminders(); }));
-    al.appendChild(el("div",{class:"grid2"},[
-      minuteSelect("set-rep",t("ed_rep"),Number(r.repeatMin)||10,[5,10,15,20,30,60],x=>t("min_n",{n:x}),x=>{ r.repeatMin=x; saveReminders(); }),
-      minuteSelect("set-stop",t("ed_stop"),Number(r.stopAfterMin)||0,[0,30,60,120,180,240,360],x=>x?t("min_n",{n:x}):t("no_repeat"),x=>{ r.stopAfterMin=x; saveReminders(); })]));
-    al.appendChild(el("p",{class:"ed-intro",text:t("set_permed")}));
-    missingPerms().forEach(m=>{
-      const b=el("button",{type:"button",class:"btn",text:m.label}); b.addEventListener("click",async()=>{ try{await m.fn();}catch(_){} await refreshPermissions(); renderSettings(); });
-      al.appendChild(el("div",{class:"remind bad"},[el("b",{text:m.text}),b]));
-    });
-    const tb=el("button",{type:"button",class:"btn primary bigbtn",text:t("test_btn")}); tb.addEventListener("click",runTestAlert);
-    al.appendChild(tb);
-    if(!NATIVE) al.appendChild(el("p",{class:"foot",text:t("rb_web")}));
+  const minTxt=x=>x?t("min_n",{n:x}):t("no_repeat");
+  const opts=(arr,cur)=>{ const o=arr.slice(); if(!o.includes(cur)) o.push(cur); return o.sort((a,b)=>a-b); };
+
+  switch(setPage){
+    case "main":
+      row(t("set_lang"),AR()?"العربية":"English",go("lang"));
+      row(t("set_theme"),t("th_"+ui.theme),go("theme"));
+      sw(t("set_elder"),ui.elderly,()=>{ ui.elderly=!ui.elderly; uiChange(); },t("set_elder_hint"));
+      row(t("set_alerts"),r.enabled?t("on"):t("off"),go("alerts"));
+      row(t("backup_btn"),lastBackup?t("bk_last_short",{d:fmtShort(lastBackup)}):"",()=>{ settingsToBackup=true; settingsOpen=false; openBackup(); });
+      row(t("set_about"),NATIVE&&remindState.version?remindState.version:"",go("about"));
+      break;
+    case "lang": pick([["en","English"],["ar","العربية"]],ui.lang,x=>{ ui.lang=x; uiChange(); }); break;
+    case "theme": pick(THEME_IDS.map(id=>[id,t("th_"+id)]),ui.theme,x=>{ ui.theme=x; uiChange(); }); break;
+    case "alerts":
+      sw(t("ed_rem_on"),r.enabled,()=>{ r.enabled=!r.enabled; saveReminders(); });
+      if(r.enabled){
+        row(t("set_sound"),t("snd_"+(r.sound||"normal")),go("snd"));
+        row(t("set_display"),t("dsp_"+(r.display||"full")),go("dsp"));
+        row(t("ed_rep"),t("min_n",{n:Number(r.repeatMin)||10}),go("rep"));
+        row(t("ed_stop"),minTxt(Number(r.stopAfterMin)||0),go("stop"));
+        v.appendChild(el("p",{class:"ed-intro",text:t("set_permed")}));
+        missingPerms().forEach(m=>{
+          const b=el("button",{type:"button",class:"btn",text:m.label}); b.addEventListener("click",async()=>{ try{await m.fn();}catch(_){} await refreshPermissions(); renderSettings(); });
+          v.appendChild(el("div",{class:"remind bad"},[el("b",{text:m.text}),b]));
+        });
+        const tb=el("button",{type:"button",class:"btn primary bigbtn",text:t("test_btn")}); tb.addEventListener("click",runTestAlert);
+        v.appendChild(tb);
+        if(!NATIVE) v.appendChild(el("p",{class:"foot",text:t("rb_web")}));
+      }
+      break;
+    case "snd": pick(SOUND_IDS.map(x=>[x,t("snd_"+x),t("snd_d_"+x)]),r.sound||"normal",x=>{ r.sound=x; saveReminders(); }); break;
+    case "dsp": pick(DISPLAY_IDS.map(x=>[x,t("dsp_"+x),t("dsp_d_"+x)]),r.display||"full",x=>{ r.display=x; saveReminders(); }); break;
+    case "rep": pick(opts([5,10,15,20,30,60],Number(r.repeatMin)||10).map(x=>[x,t("min_n",{n:x})]),Number(r.repeatMin)||10,x=>{ r.repeatMin=Number(x); saveReminders(); }); break;
+    case "stop": pick(opts([0,30,60,120,180,240,360],Number(r.stopAfterMin)||0).map(x=>[x,minTxt(x)]),Number(r.stopAfterMin)||0,x=>{ r.stopAfterMin=Number(x); saveReminders(); }); break;
+    case "about": {
+      const ver=remindState.version||"";
+      v.appendChild(el("p",{class:"ed-intro",text:NATIVE?t("version",{v:(ver||"?")}):"Jadwal"}));
+      const ub=el("button",{type:"button",class:"btn bigbtn",text:t("update_app")}); ub.addEventListener("click",()=>openLink(RELEASES_URL));
+      const gb=el("button",{type:"button",class:"btn bigbtn",text:t("g_show")}); gb.addEventListener("click",()=>{ ui.guideHidden=false; ui.tested=false; persistUi(); setPage="main"; closeSettings(); });
+      const rb=el("button",{type:"button",class:"btn bigbtn",text:t("rp_problem")}); rb.addEventListener("click",reportProblem);
+      v.append(ub,gb,rb);
+      if(ui.reportedVersion) v.appendChild(el("p",{class:"okmsg",text:t("rp_problem_done",{v:ui.reportedVersion})}));
+      const p=el("p",{class:"foot"}); p.innerHTML=t("banner_html"); v.appendChild(p);
+      v.appendChild(el("p",{class:"foot",text:t("data_foot")}));
+      break;
+    }
   }
+  if(!list.childNodes.length) list.remove();
+}
+function openLink(url){ if(NATIVE) DoseAlarm.openUrl({url}).catch(()=>{}); else window.open(url,"_blank"); }
 
-  // Backup
-  const bb=el("button",{type:"button",class:"btn bigbtn",text:t("bk_title")}); bb.addEventListener("click",()=>{ settingsToBackup=true; settingsOpen=false; openBackup(); });
-  card(t("backup_btn"),[el("p",{class:"ed-intro",text:lastBackup?t("bk_last",{d:fmtShort(lastBackup)}):t("bk_none_yet")}),bb]);
+/* ---------- Problem with an update ----------
+   Android cannot go back to an older version by itself, so a problem is fixed by a new
+   release with a higher number. The app remembers which version had the problem and,
+   when a newer version runs, says once that the fix is installed. */
+const ISSUES_URL="https://github.com/swaidi/jadwal/issues/new";
+function reportProblem(){
+  const ver=remindState.version||"?";
+  askConfirm(t("rp_problem_q",{v:ver}),t("rp_problem_yes"),t("ed_cancel"),()=>{
+    ui.reportedVersion=ver; persistUi(); renderSettings();
+    askConfirm(t("rp_problem_next",{v:ver}),t("rp_problem_send"),t("close"),()=>openLink(ISSUES_URL+"?title="+encodeURIComponent("Problem in Jadwal "+ver)),true);
+  });
+}
+const verNum=v=>String(v||"").split(".").map(x=>parseInt(x,10)||0).reduce((a,x)=>a*1000+x,0);
+function checkFixInstalled(){
+  const ver=remindState.version;
+  if(!ui.reportedVersion||!ver||verNum(ver)<=verNum(ui.reportedVersion)) return;
+  const old=ui.reportedVersion; delete ui.reportedVersion; persistUi();
+  askConfirm(t("rp_fixed",{old,v:ver}),t("ok_btn"),null,()=>{},true);
+}
+// First start of a new version: keep a safety copy of the data before anything else.
+async function safetyCopyOnUpdate(){
+  const ver=remindState.version; if(!NATIVE||!ver||ui.lastVersion===ver) return;
+  try{ if(plan.meds.length||Object.keys(logs).length) await DoseAlarm.makeSafetyCopy({data:JSON.stringify(snapshot()), audio:audioPaths()}); }catch(_){ return; }
+  ui.lastVersion=ver; persistUi();
+}
 
-  // Guide and about
-  const gb=el("button",{type:"button",class:"btn",text:t("g_show")}); gb.addEventListener("click",()=>{ ui.guideHidden=false; ui.tested=false; persistUi(); closeSettings(); });
-  const ub=el("button",{type:"button",class:"btn",text:t("update_app")}); ub.addEventListener("click",()=>{ if(NATIVE) DoseAlarm.openUrl({url:RELEASES_URL}).catch(()=>{}); else window.open(RELEASES_URL,"_blank"); });
-  card(t("set_about"),[
-    el("p",{class:"ed-intro",text:NATIVE?t("version",{v:(remindState.version||"?")}):"Jadwal"}),
-    el("div",{class:"row"},[ub,gb]),
-    (()=>{ const p=el("p",{class:"foot"}); p.innerHTML=t("banner_html"); return p; })(),
-    el("p",{class:"foot",text:t("data_foot")})]);
+/* ---------- Android back button and edge swipe ----------
+   One screen back each time; the Today tab leaves the app. */
+function handleBack(){
+  const modal=document.querySelector(".modal"); if(modal){ modal.remove(); return; }
+  if(draft){ leaveEditor(); return; }
+  if(settingsOpen){ settingsBack(); return; }
+  if(backupOpen){ if(bk.step==="home"||bk.step==="busy") closeBackup(); else { bk.step="home"; bk.password=""; bk.data=null; bk.msg=""; renderBackup(); } return; }
+  if(tab==="notes" && nv.step){ nv.step=null; renderNotes(); return; }
+  if(tab!=="today"){ goTab("today"); return; }
+  App.minimizeApp().catch(()=>{});
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
@@ -858,26 +956,34 @@ function checkField(id,label,checked,onChange){
   return el("label",{class:"check",for:id},[cb,document.createTextNode(label)]);
 }
 
+/* One medicine per screen. The whole plan is cloned so Save can validate it as before,
+   but only the medicine being edited is shown. */
+let edId=null, edStart="", edNew=false, edDays=false;
 function openEditor(focusId){
-  draft=clone(plan); edErrors=[]; confirmAction=null;
-  edOpen.clear(); if(draft.meds.length===1) edOpen.add(draft.meds[0].id);
-  if(focusId){ edOpen.add(focusId); }
+  draft=clone(plan); edErrors=[]; confirmAction=null; edNew=false;
+  if(!focusId){ const m=newMed(draft.meds); draft.meds.push(m); focusId=m.id; edNew=true; }
+  edId=focusId;
+  const m=draft.meds.find(x=>x.id===edId);
+  edDays=!!(m && m.dayTimes && Object.keys(m.dayTimes).length);
+  edStart=JSON.stringify(draft);
   showOnly("editView");
   renderEditor(); window.scrollTo(0,0);
-  if(focusId) setTimeout(()=>{ const i=draft.meds.findIndex(m=>m.id===focusId); const e=document.querySelectorAll("#editView .medbox")[i]; if(e) e.scrollIntoView({block:"start"}); },50);
+  if(edNew) setTimeout(()=>{ const i=document.getElementById("ed-name"); if(i) i.focus(); },50);
 }
-function closeEditor(){
-  draft=null; showOnly(homeView()); render();
+const editorDirty = ()=>!!draft && JSON.stringify(draft)!==edStart;
+function closeEditor(){ draft=null; edId=null; showOnly(homeView()); render(); }
+// Back button, edge swipe or ‹ Back: ask before losing unsaved changes.
+function leaveEditor(){
+  if(!editorDirty()){ closeEditor(); return; }
+  askConfirm(t("discard_q"),t("discard"),t("keep_editing"),closeEditor);
 }
+function addDraftMed(){ openEditor(); }
 
-const edOpen=new Set();
-function addDraftMed(){ const m=newMed(draft.meds); draft.meds.push(m); edOpen.add(m.id); renderEditor();
-  setTimeout(()=>{ const i=document.getElementById("m"+(draft.meds.length-1)+"-name"); if(i){ i.scrollIntoView({block:"center"}); i.focus(); } },50); }
-// A medicine with one daily dose and no special settings uses the short form.
+// A medicine with one dose step and a simple schedule uses the short form.
 const isSimple = m=>!m.advanced && m.phases.length===1 && SHORT_PATTERNS.includes(m.phases[0].pattern);
 function medSummary(m){
   const s=m.phases[m.phases.length-1]||{}; const dose=(s.doses||[])[0]||"";
-  return [m.time||"", isSimple(m)?doseText(dose):(m.phases.length>1?t("ed_n_steps",{n:m.phases.length}):""), isSimple(m)?scheduleText(s):""].filter(Boolean).join(" · ");
+  return [timeText(m), isSimple(m)?doseText(dose):(m.phases.length>1?t("ed_n_steps",{n:m.phases.length}):""), isSimple(m)?scheduleText(s):""].filter(Boolean).join(" · ");
 }
 // Extra fields for the "days of the week" and "cycle" patterns.
 function scheduleFields(s,q){
@@ -911,123 +1017,170 @@ function setPattern(s,x){
   if(x==="weekdays"&&!Array.isArray(s.days)) s.days=[new Date().getDay()];
   renderEditor();
 }
-function renderEditor(){
-  const COLORS=COLOR_IDS.map(c=>[c,t("col_"+c)]), SOURCES=SOURCE_IDS.map(s=>[s,t("src_"+s)]), PATTERNS=PATTERN_IDS.map(p=>[p,t("pat_"+p)]);
-  const v=$("editView"); v.textContent="";
-  v.appendChild(el("h2",{text:t("ed_title"),style:"margin:0"}));
-  v.appendChild(el("p",{class:"ed-intro",text:t(draft.meds.length?"ed_intro2":"ed_intro_empty")}));
-
-  draft.meds.forEach((m,mi)=>{
-    const p="m"+mi+"-";
-    const box=el("details",{class:"ed-med medbox"}); box.style.setProperty("--c",cvar(m.color));
-    if(edOpen.has(m.id)) box.open=true;
-    box.addEventListener("toggle",()=>{ if(box.open) edOpen.add(m.id); else edOpen.delete(m.id); });
-    box.appendChild(el("summary",{},[el("span",{class:"mtitle",text:tr(m.name)||t("ed_newmed")}),el("span",{class:"msub",text:medSummary(m),dir:"auto"})]));
-    const body=el("div",{class:"medbody"}); box.appendChild(body);
-
-    const nameF=textField(p+"name",t("ed_name"),m.name,x=>m.name=x,"text","",t("ph_name"));
-    const timeF=textField(p+"time",t("ed_time"),m.time,x=>m.time=x,"time");
-    if(isSimple(m)){
-      const s0=m.phases[0];
-      body.appendChild(el("div",{class:"grid2"},[nameF,
-        textField(p+"dose",t("ed_dose"),s0.doses[0],x=>s0.doses[0]=x,"text","",t("ph_dose")),
-        timeF,
-        textField(p+"start",t("ed_start"),s0.start,x=>s0.start=x,"date"),
-        textField(p+"end",t("ed_end"),s0.end,x=>s0.end=x,"date","","",t("hint_end"))]));
-      body.appendChild(selectField(p+"how",t("ed_how"),SHORT_PATTERNS.map(x=>[x,t("pat_"+x)]),s0.pattern,x=>setPattern(s0,x)));
-      scheduleFields(s0,p).forEach(f=>body.appendChild(f));
-    }else{
-      body.appendChild(el("div",{class:"grid2"},[nameF,timeF]));
-    }
-
-    // Dose steps: shown in full only for tapers and alternate days.
-    const stepsBox=el("div",{class:"phases"});
-    if(!isSimple(m)){
-      stepsBox.appendChild(el("div",{class:"lbl",text:t("ed_steps")}));
-      stepsBox.appendChild(el("p",{class:"ed-intro",text:t("ed_steps_hint")}));
-      m.phases.forEach((s,si)=>{
-        const q=p+"p"+si+"-";
-        const pb=el("div",{class:"phase"});
-        const del=el("button",{type:"button",class:"btn small danger",text:t("ed_remove_step")});
-        del.addEventListener("click",()=>{m.phases.splice(si,1); if(!m.phases.length) m.phases.push({start:ymd(new Date()),end:"",pattern:"daily",doses:[""],note:"",source:"reported"}); renderEditor()});
-        pb.appendChild(el("div",{class:"phase-h"},[el("span",{text:t("ed_step",{n:si+1})}),m.phases.length>1?del:null]));
-        const fields=[
-          textField(q+"s",t("ed_from"),s.start,x=>s.start=x,"date"),
-          textField(q+"e",t("ed_to"),s.end,x=>s.end=x,"date"),
-          selectField(q+"pat",t("ed_pattern"),PATTERNS,s.pattern,x=>setPattern(s,x))
-        ];
-        if(s.pattern==="alternate"){
-          fields.push(textField(q+"d0",t("ed_d0alt"),s.doses[0],x=>s.doses[0]=x,"text","",t("ph_dose")));
-          fields.push(textField(q+"d1",t("ed_d1alt"),s.doses[1],x=>s.doses[1]=x,"text","",t("ph_dose2")));
-        }else if(s.pattern==="confirm"){
-          fields.push(textField(q+"d0",t("ed_dconfirm"),s.doses[0],x=>s.doses[0]=x));
-        }else{
-          fields.push(textField(q+"d0",t("ed_dose"),s.doses[0],x=>s.doses[0]=x,"text","",t("ph_dose")));
-        }
-        fields.push(selectField(q+"src",t("ed_source"),SOURCES,s.source||"reported",x=>s.source=x));
-        pb.appendChild(el("div",{class:"grid2"},fields));
-        scheduleFields(s,q).forEach(f=>pb.appendChild(f));
-        pb.appendChild(textField(q+"n",t("ed_note"),s.note,x=>s.note=x,"text","",t("ph_note")));
-        stepsBox.appendChild(pb);
-      });
-      const addStep=el("button",{type:"button",class:"btn small",text:t("ed_add_step")});
-      addStep.addEventListener("click",()=>{
-        const last=m.phases[m.phases.length-1];
-        let start=ymd(new Date()); if(last&&last.end){const d=parseYmd(last.end); if(d) start=ymd(addDays(d,1));}
-        m.phases.push({start:start,end:"",pattern:"daily",doses:[""],note:"",source:"reported"}); renderEditor();
-      });
-      stepsBox.appendChild(addStep);
-      body.appendChild(stepsBox);
-    }
-
-    // Everything else is folded away.
-    const more=el("details",{class:"more"}); if(m._moreOpen) more.open=true;
-    more.addEventListener("toggle",()=>{ m._moreOpen=more.open; });
-    more.appendChild(el("summary",{text:t("ed_more")}));
-    const mb=el("div",{class:"medbody"}); more.appendChild(mb);
-    const same=[["",t("same_as_settings")]];
-    mb.appendChild(el("div",{class:"grid2"},[
-      textField(p+"slot",t("ed_slot"),m.slotLabel,x=>m.slotLabel=x,"text","",t("ph_slot")),
-      textField(p+"gen",t("ed_gen"),m.generic,x=>m.generic=x,"text","",t("ph_gen")),
-      textField(p+"ins",t("ed_ins"),m.instrNote,x=>m.instrNote=x,"text","",t("ph_ins")),
-      selectField(p+"col",t("ed_color"),COLORS,m.color,x=>{m.color=x;renderEditor()})]));
-    mb.appendChild(checkField(p+"rem",t("ed_remmed"),m.remind!==false,x=>{m.remind=x;renderEditor()}));
-    if(m.remind!==false) mb.appendChild(el("div",{class:"grid2"},[
-      selectField(p+"snd",t("ed_med_sound"),same.concat(SOUND_IDS.map(x=>[x,t("snd_"+x)])),m.sound||"",x=>m.sound=x),
-      selectField(p+"dsp",t("ed_med_display"),same.concat(DISPLAY_IDS.map(x=>[x,t("dsp_"+x)])),m.display||"",x=>m.display=x)]));
-    if(isSimple(m)){
-      const adv=el("button",{type:"button",class:"btn small",text:t("ed_to_steps")});
-      adv.addEventListener("click",()=>{ m.advanced=true; renderEditor(); });
-      mb.appendChild(el("div",{},[el("p",{class:"ed-intro",text:t("ed_to_steps_hint")}),adv]));
-    }
-    mb.appendChild(el("div",{class:"grid2"},[
-      textField(p+"pref",t("ed_pref"),m.prefNote,x=>m.prefNote=x),
-      textField(p+"open",t("ed_open"),m.openNote,x=>m.openNote=x,"text","",t("ph_open"))]));
-    mb.appendChild(checkField(p+"tc",t("ed_tc"),m.timeConfirmed,x=>m.timeConfirmed=x));
-    body.appendChild(more);
-
-    if(confirmAction && confirmAction.type==="removeMed" && confirmAction.index===mi){
-      const yes=el("button",{type:"button",class:"btn small danger",text:t("ed_remove")}); yes.addEventListener("click",()=>{draft.meds.splice(mi,1);confirmAction=null;renderEditor()});
-      const no=el("button",{type:"button",class:"btn small",text:t("ed_keep")}); no.addEventListener("click",()=>{confirmAction=null;renderEditor()});
-      body.appendChild(el("div",{class:"confirmbox"},[el("span",{text:t("ed_remove_q",{name:tr(m.name)||t("ed_this_med")})}),yes,no]));
-    }else{
-      const rm=el("button",{type:"button",class:"btn small danger",text:t("ed_remove_med")}); rm.addEventListener("click",()=>{confirmAction={type:"removeMed",index:mi};renderEditor()});
-      body.appendChild(el("div",{class:"row"},[rm]));
-    }
-    v.appendChild(box);
+function segmented(label,opts,value,onPick){
+  const wrap=el("div",{class:"field"},[el("div",{class:"lbl",text:label})]);
+  const row=el("div",{class:"seg",role:"radiogroup","aria-label":label});
+  opts.forEach(([v,tx])=>{
+    const b=el("button",{type:"button",class:"segbtn",role:"radio","aria-checked":String(v===value),text:tx});
+    b.addEventListener("click",()=>onPick(v)); row.appendChild(b);
   });
+  wrap.appendChild(row); return wrap;
+}
+// Seven rows, one per day; only days that differ from the main time are stored.
+function dayTimesEl(m){
+  const box=el("div",{class:"field daytimes"});
+  const head=el("div",{class:"lbl dthead"},[el("span",{text:t("ed_daytimes")})]);
+  const same=el("button",{type:"button",class:"linkbtn",text:t("ed_sametime")});
+  same.addEventListener("click",()=>{ delete m.dayTimes; edDays=false; renderEditor(); });
+  head.appendChild(same); box.appendChild(head);
+  [0,1,2,3,4,5,6].forEach(i=>{
+    const v=(m.dayTimes&&m.dayTimes[i])||m.time||"";
+    const inp=el("input",{type:"time",id:"ed-dt"+i,"aria-label":wdName(i,"long")}); inp.value=v;
+    inp.addEventListener("change",()=>{ m.dayTimes=m.dayTimes||{}; if(!m.time&&inp.value){ m.time=inp.value; renderEditor(); return; } if(!inp.value||inp.value===m.time) delete m.dayTimes[i]; else m.dayTimes[i]=inp.value; row.classList.toggle("diff",!!m.dayTimes[i]); });
+    const row=el("label",{class:"dtrow"+((m.dayTimes&&m.dayTimes[i])?" diff":""),for:"ed-dt"+i},[el("span",{text:wdName(i,"long")}),inp]);
+    box.appendChild(row);
+  });
+  return box;
+}
+function duplicateMed(src,list){
+  const c=clone(src); c.id="m"+Date.now().toString(36)+Math.floor(Math.random()*1e3);
+  c.name=(src.name||"")+" "+t("copy_suffix");
+  list.push(c); return c;
+}
+function renderEditor(){
+  const PATTERNS=PATTERN_IDS.map(p=>[p,t("pat_"+p)]), COLORS=COLOR_IDS.map(c=>[c,t("col_"+c)]);
+  const v=$("editView"); v.textContent="";
+  const mi=draft.meds.findIndex(x=>x.id===edId); const m=draft.meds[mi];
+  if(!m){ closeEditor(); return; }
+  const back=el("button",{type:"button",class:"backbtn"},[el("span",{class:"flipx",text:"‹"}),document.createTextNode(" "+t("back_plain"))]);
+  back.addEventListener("click",leaveEditor);
+  v.appendChild(el("div",{class:"edhead"},[back,el("h2",{text:t(edNew?"ed_newmed_title":"ed_edit_title")})]));
+  const p="ed-";
+  const body=el("div",{class:"edbody"});
+  body.appendChild(textField(p+"name",t("ed_name"),m.name,x=>m.name=x,"text","",t("ph_name")));
+  const s0=m.phases[0];
+  if(isSimple(m)) body.appendChild(textField(p+"dose",t("ed_dose"),s0.doses[0],x=>s0.doses[0]=x,"text","",t("ph_dose")));
+  // Time, or a time for each day of the week
+  if(edDays){ body.appendChild(dayTimesEl(m)); }
+  else{
+    const tf=textField(p+"time",t("ed_time"),m.time,x=>m.time=x,"time");
+    const more=el("button",{type:"button",class:"linkbtn",text:t("ed_to_daytimes")});
+    more.addEventListener("click",()=>{ edDays=true; renderEditor(); });
+    tf.appendChild(more); body.appendChild(tf);
+  }
+  if(isSimple(m)){
+    body.appendChild(segmented(t("ed_how"),SHORT_PATTERNS.map(x=>[x,t("seg_"+x)]),s0.pattern,x=>setPattern(s0,x)));
+    scheduleFields(s0,p).forEach(f=>body.appendChild(f));
+    body.appendChild(el("div",{class:"grid2 dates"},[
+      textField(p+"start",t("ed_start"),s0.start,x=>s0.start=x,"date"),
+      textField(p+"end",t("ed_end"),s0.end,x=>s0.end=x,"date","","",t("hint_end"))]));
+  }else{
+    // Dose steps for tapers and alternate days
+    const stepsBox=el("div",{class:"phases"});
+    stepsBox.appendChild(el("div",{class:"lbl",text:t("ed_steps")}));
+    stepsBox.appendChild(el("p",{class:"ed-intro",text:t("ed_steps_hint")}));
+    m.phases.forEach((s,si)=>{
+      const q=p+"p"+si+"-";
+      const pb=el("div",{class:"phase"});
+      const del=el("button",{type:"button",class:"btn small danger",text:t("ed_remove_step")});
+      del.addEventListener("click",()=>{m.phases.splice(si,1); if(!m.phases.length) m.phases.push({start:ymd(new Date()),end:"",pattern:"daily",doses:[""],note:"",source:"reported"}); renderEditor()});
+      pb.appendChild(el("div",{class:"phase-h"},[el("span",{text:t("ed_step",{n:si+1})}),m.phases.length>1?del:null]));
+      const fields=[
+        textField(q+"s",t("ed_from"),s.start,x=>s.start=x,"date"),
+        textField(q+"e",t("ed_to"),s.end,x=>s.end=x,"date"),
+        selectField(q+"pat",t("ed_pattern"),PATTERNS,s.pattern,x=>setPattern(s,x))
+      ];
+      if(s.pattern==="alternate"){
+        fields.push(textField(q+"d0",t("ed_d0alt"),s.doses[0],x=>s.doses[0]=x,"text","",t("ph_dose")));
+        fields.push(textField(q+"d1",t("ed_d1alt"),s.doses[1],x=>s.doses[1]=x,"text","",t("ph_dose2")));
+      }else if(s.pattern==="confirm"){
+        fields.push(textField(q+"d0",t("ed_dconfirm"),s.doses[0],x=>s.doses[0]=x));
+      }else{
+        fields.push(textField(q+"d0",t("ed_dose"),s.doses[0],x=>s.doses[0]=x,"text","",t("ph_dose")));
+      }
+      pb.appendChild(el("div",{class:"grid2"},fields));
+      scheduleFields(s,q).forEach(f=>pb.appendChild(f));
+      pb.appendChild(textField(q+"n",t("ed_note"),s.note,x=>s.note=x,"text","",t("ph_note")));
+      stepsBox.appendChild(pb);
+    });
+    const addStep=el("button",{type:"button",class:"btn small",text:t("ed_add_step")});
+    addStep.addEventListener("click",()=>{
+      const last=m.phases[m.phases.length-1];
+      let start=ymd(new Date()); if(last&&last.end){const d=parseYmd(last.end); if(d) start=ymd(addDays(d,1));}
+      m.phases.push({start:start,end:"",pattern:"daily",doses:[""],note:"",source:"reported"}); renderEditor();
+    });
+    stepsBox.appendChild(addStep);
+    body.appendChild(stepsBox);
+  }
 
-  const addMed=el("button",{type:"button",class:"btn bigbtn addmed",text:t("ed_add_med")});
-  addMed.addEventListener("click",addDraftMed);
-  v.appendChild(addMed);
+  // More options: instructions, alert, note (plus color, reminders and dose steps)
+  const more=el("details",{class:"more"}); if(m._moreOpen) more.open=true;
+  more.addEventListener("toggle",()=>{ m._moreOpen=more.open; });
+  more.appendChild(el("summary",{},[el("span",{text:t("ed_more")}),el("small",{text:" · "+t("ed_more_sub")})]));
+  const mb=el("div",{class:"edbody"}); more.appendChild(mb);
+  mb.appendChild(textField(p+"ins",t("ed_ins"),m.instrNote,x=>m.instrNote=x,"text","",t("ph_ins")));
+  const same=[["",t("same_as_settings")]];
+  if(m.remind!==false) mb.appendChild(el("div",{class:"grid2"},[
+    selectField(p+"snd",t("ed_med_sound"),same.concat(SOUND_IDS.map(x=>[x,t("snd_"+x)])),m.sound||"",x=>m.sound=x),
+    selectField(p+"dsp",t("ed_med_display"),same.concat(DISPLAY_IDS.map(x=>[x,t("dsp_"+x)])),m.display||"",x=>m.display=x)]));
+  const na=el("textarea",{id:p+"note",placeholder:t("ph_mednote")}); na.value=m.note||""; na.dir="auto";
+  na.addEventListener("input",()=>{ m.note=na.value; });
+  mb.appendChild(el("div",{class:"field"},[el("label",{for:p+"note",text:t("ed_mednote")}),na]));
+  mb.appendChild(checkField(p+"rem",t("ed_remmed"),m.remind!==false,x=>{m.remind=x;renderEditor()}));
+  mb.appendChild(selectField(p+"col",t("ed_color"),COLORS,m.color,x=>{m.color=x;renderEditor()}));
+  if(isSimple(m)){
+    const adv=el("button",{type:"button",class:"btn small",text:t("ed_to_steps")});
+    adv.addEventListener("click",()=>{ m.advanced=true; renderEditor(); });
+    mb.appendChild(el("div",{},[el("p",{class:"ed-intro",text:t("ed_to_steps_hint")}),adv]));
+  }
+  body.appendChild(more);
+
+  // Duplicate and Remove
+  const dup=el("button",{type:"button",class:"linkbtn strong",text:t("duplicate")});
+  dup.addEventListener("click",()=>{ const c=duplicateMed(m,draft.meds); edId=c.id; edNew=true; renderEditor(); window.scrollTo(0,0); saved("dup_toast"); });
+  const rm=el("button",{type:"button",class:"linkbtn danger",text:t("remove")});
+  rm.addEventListener("click",()=>askConfirm(t("ed_remove_q",{name:tr(m.name)||t("ed_this_med")}),t("remove"),t("ed_keep"),()=>{
+    draft.meds.splice(mi,1); savePlan(true);
+  }));
+  // A medicine that is not saved yet has nothing to copy or remove (Back discards it).
+  if(plan.meds.some(x=>x.id===m.id)) body.appendChild(el("div",{class:"edlinks"},[dup,rm]));
+  v.appendChild(body);
 
   if(edErrors.length){const ul=el("ul",{class:"err"}); edErrors.forEach(x=>ul.appendChild(el("li",{text:x}))); v.appendChild(ul)}
-
   const bar=el("div",{class:"bar"});
-  const saveB=el("button",{type:"button",class:"btn primary",text:t("ed_save")}); saveB.addEventListener("click",savePlan);
-  const cancel=el("button",{type:"button",class:"btn",text:t("ed_cancel")}); cancel.addEventListener("click",closeEditor);
-  bar.append(saveB,cancel);
+  const saveB=el("button",{type:"button",class:"btn primary bigbtn",text:t("ed_save")}); saveB.addEventListener("click",()=>savePlan());
+  bar.append(saveB);
   v.appendChild(bar);
+}
+
+// Small in-app question with two buttons (used for discard and remove).
+function askConfirm(q,yesText,noText,onYes,plain){
+  const old=document.querySelector(".modal"); if(old) old.remove();
+  const close=()=>m.remove();
+  const yes=el("button",{type:"button",class:"btn "+(plain?"primary":"danger"),text:yesText}); yes.addEventListener("click",()=>{ close(); onYes(); });
+  const no=noText?el("button",{type:"button",class:"btn",text:noText}):null; if(no) no.addEventListener("click",close);
+  const m=el("div",{class:"modal",role:"dialog","aria-modal":"true"},[el("div",{class:"modalbox"},[el("p",{text:q}),el("div",{class:"row"},[no,yes])])]);
+  m.addEventListener("click",e=>{ if(e.target===m) close(); });
+  document.body.appendChild(m); (no||yes).focus();
+}
+
+// Duplicate or remove straight from the Medicines tab (⋯ menu on each card).
+function medMenu(m){
+  askChoice(medName(m),[
+    [t("duplicate"),()=>{ openEditor(m.id); const c=duplicateMed(draft.meds.find(x=>x.id===m.id),draft.meds); edId=c.id; edNew=true; renderEditor(); saved("dup_toast"); }],
+    [t("remove"),()=>askConfirm(t("ed_remove_q",{name:medName(m)}),t("remove"),t("ed_keep"),async()=>{
+      plan.meds=plan.meds.filter(x=>x.id!==m.id); await persistPlan(); scheduleReminders(); render(); saved("removed_toast"); })]
+  ]);
+}
+function askChoice(title,items){
+  const old=document.querySelector(".modal"); if(old) old.remove();
+  const close=()=>md.remove();
+  const box=el("div",{class:"modalbox"},[el("p",{class:"mtitle2",text:title})]);
+  items.forEach(([tx,fn],i)=>{ const b=el("button",{type:"button",class:"btn bigbtn"+(i===items.length-1?" danger":""),text:tx}); b.addEventListener("click",()=>{ close(); fn(); }); box.appendChild(b); });
+  const c=el("button",{type:"button",class:"btn",text:t("ed_cancel")}); c.addEventListener("click",close); box.appendChild(c);
+  const md=el("div",{class:"modal",role:"dialog","aria-modal":"true"},[box]);
+  md.addEventListener("click",e=>{ if(e.target===md) close(); });
+  document.body.appendChild(md);
 }
 
 function validate(p){
@@ -1067,14 +1220,14 @@ function autoCoverage(p){
   if(a>today) a=today;
   p.start=ymd(a); p.end=ymd(b);
 }
-async function savePlan(){
-  draft.meds.forEach(m=>{m.name=m.name.trim();m.phases.sort((a,b)=>(a.start||"").localeCompare(b.start||"")); delete m._moreOpen;});
-  edErrors=validate(draft);
-  if(edErrors.length){ draft.meds.forEach(m=>edOpen.add(m.id)); renderEditor(); const er=document.querySelector("#editView .err"); if(er) er.scrollIntoView({block:"center"}); return;}
+async function savePlan(removing){
+  draft.meds.forEach(m=>{m.name=m.name.trim();m.phases.sort((a,b)=>(a.start||"").localeCompare(b.start||"")); delete m._moreOpen; if(m.dayTimes&&!Object.keys(m.dayTimes).length) delete m.dayTimes;});
+  edErrors=removing?[]:validate(draft);
+  if(edErrors.length){ renderEditor(); const er=document.querySelector("#editView .err"); if(er) er.scrollIntoView({block:"center"}); return;}
   autoCoverage(draft);
   plan=clone(draft);
   await persistPlan();
-  closeEditor(); saved();
+  closeEditor(); saved(removing?"removed_toast":undefined);
   scheduleReminders();
 }
 
@@ -1139,7 +1292,7 @@ function summary(a,b,medF){
       else if(L&&L.status==="Skipped") r.skipped++;
       else if(!(L&&L.status)){
         let due=true;
-        if(ymd(d)===ymd(today) && /^\d{2}:\d{2}$/.test(m.time||"")){ const [h,mi]=m.time.split(":").map(Number); due=now.getHours()*60+now.getMinutes()>=h*60+mi; }
+        if(ymd(d)===ymd(today) && /^\d{2}:\d{2}$/.test(timeOn(m,d))){ const [h,mi]=timeOn(m,d).split(":").map(Number); due=now.getHours()*60+now.getMinutes()>=h*60+mi; }
         if(due) r.open++;
       }
     }
@@ -1297,7 +1450,7 @@ function buildReport(lang,a,b,medF,withAudio){
     add("h2",t("rp_meds"));
     for(const m of sortedMeds()){
       if(!medOk(m.id,medF)) continue;
-      const head=medName(m)+(m.generic?" ("+tr(m.generic)+")":"")+(m.time?" · "+t("rp_time",{t:m.time})+(m.slotLabel?" ("+tr(m.slotLabel)+")":""):"");
+      const head=medName(m)+(m.time?" · "+t("rp_time",{t:timeText(m)}):"");
       add("p",head,{bold:true});
       for(const ph of m.phases){
         const ps=parseYmd(ph.start), pe=ph.end?parseYmd(ph.end):null;
@@ -1311,7 +1464,8 @@ function buildReport(lang,a,b,medF,withAudio){
         const src=ph.pattern==="confirm"?"unconfirmed":(ph.source||"reported");
         add("li",range+": "+what+" — "+t("rp_src_"+src)+(ph.note?". "+tr(ph.note):""));
       }
-      if(m.openNote) add("li",t("tag_unc")+": "+tr(m.openNote));
+      if(m.instrNote) add("li",t("tag_rep")+": "+tr(m.instrNote));
+      if(m.note) add("li",t("tag_note")+": "+tr(m.note).replace(/\n/g,". "));
     }
 
     add("h2",t("rp_summary"));
@@ -1371,6 +1525,7 @@ async function applyBackup(b, notesDir){
   plan=d.plan&&Array.isArray(d.plan.meds)?d.plan:makeEmptyPlan();
   plan.reminders=Object.assign({...DEFAULT_REMINDERS},plan.reminders||{});
   questions=Array.isArray(d.questions)?d.questions.filter(x=>typeof x==="string"):[];
+  migratePlan(plan,questions);
   logs=d.logs&&typeof d.logs==="object"?d.logs:{};
   events=(Array.isArray(d.events)?d.events:[]).map(e=>e.audio&&notesDir?Object.assign({},e,{audio:notesDir+"/"+base(e.audio)}):e);
   if(d.ui){ ui.lang=d.ui.lang==="ar"?"ar":"en"; ui.elderly=!!d.ui.elderly; if(THEME_IDS.includes(d.ui.theme)) ui.theme=d.ui.theme; }
@@ -1569,11 +1724,14 @@ async function start(){
   }
   await refreshPermissions();
   await takeNativeActions();
+  await safetyCopyOnUpdate();
   showOnly("trackView");
   render();
   scheduleReminders();
+  checkFixInstalled();
 
   if(NATIVE){
+    App.addListener("backButton",handleBack);
     App.addListener("resume", async ()=>{
       await refreshPermissions();
       await takeNativeActions();

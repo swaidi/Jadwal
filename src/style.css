@@ -388,3 +388,57 @@ body.tabs .toast{bottom:calc(80px + env(safe-area-inset-bottom,0px))}
 .ecard .etime,.ecard .edose{font-family:var(--font-body)}
 .ecard .etime{font-size:1.2rem;color:var(--blue)}
 .ecard .edose{color:var(--fg);font-weight:400;font-size:2rem}
+/* 1.0.9: one medicine per screen, settings list, dialogs */
+.edhead{display:flex;align-items:center;gap:10px;margin:2px 0 12px}
+.edhead h2{margin:0;font-size:1.2rem;flex:1;min-width:0}
+.backbtn{background:none;border:none;color:var(--blue);font:inherit;font-weight:600;padding:8px 4px;min-height:44px;display:inline-flex;align-items:center;gap:2px}
+.backbtn .flipx{font-size:1.5rem;line-height:1}
+.edbody{display:flex;flex-direction:column;gap:12px}
+.edbody > .more{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface)}
+.edbody > .more > .edbody{margin-top:12px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.segbtn{flex:1;border:none;background:none;color:var(--fg);font:inherit;padding:10px 4px;min-height:44px}
+.segbtn + .segbtn{border-inline-start:1px solid var(--line)}
+.segbtn[aria-checked="true"]{background:var(--blue);color:var(--surface);font-weight:600}
+.field .linkbtn{margin-top:4px;color:var(--blue)}
+.daytimes{gap:6px}
+.dthead{display:flex;justify-content:space-between;align-items:center}
+.dthead .linkbtn{color:var(--blue)}
+.dtrow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.dtrow input{width:auto;min-width:120px}
+.dtrow.diff{border-color:var(--blue);background:var(--blue-soft)}
+.edlinks{display:flex;justify-content:space-between;gap:12px;padding:6px 2px 4px}
+.linkbtn.strong{color:var(--blue);font-weight:600;font-size:.95rem;text-decoration:none;min-height:44px}
+.linkbtn.danger{color:var(--bad,#b3261e);font-weight:600;font-size:.95rem;text-decoration:none;min-height:44px}
+#editView .bar .bigbtn{flex:1}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px))}
+.modalbox{background:var(--surface);color:var(--fg);border-radius:16px;padding:18px;width:100%;max-width:460px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.modalbox p{margin:0 0 4px;line-height:1.45}
+.modalbox .row{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.modalbox .row .btn{min-height:44px;padding-inline:16px}
+.mtitle2{font-weight:700}
+.setlist{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:12px}
+.setrow{display:flex;align-items:center;gap:10px;width:100%;background:none;border:none;color:var(--fg);font:inherit;text-align:start;padding:14px;min-height:54px}
+.setrow + .setrow{border-top:1px solid var(--line)}
+.setrow .sl{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.setrow .sl small{color:var(--muted);font-size:.82rem}
+.setrow .sv{color:var(--muted);font-size:.9rem}
+.setrow .chevr{font-size:1.3rem}
+.switch{width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;flex:none;transition:background .15s}
+.switch::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:inset-inline-start .15s}
+.switch.on{background:var(--blue)}
+.switch.on::after{inset-inline-start:21px}
+.tickmark{color:var(--blue);font-weight:700;font-size:1.1rem;min-width:20px;text-align:center}
+#settingsView > .btn{width:100%;margin-bottom:8px}
+#settingsView > .bigbtn{margin-top:6px}
+.medcard{padding:0;gap:0;align-items:stretch}
+.medmain{flex:1;min-width:0;background:none;border:none;color:var(--fg);font:inherit;text-align:start;padding:12px 14px;display:flex;align-items:center;gap:12px}
+.mcbadge{width:38px;height:38px;border-radius:12px;background:var(--c);display:flex;align-items:center;justify-content:center;flex:none}
+:root[data-theme="dark"] .mcbadge svg{stroke:#0f1719}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .mcbadge svg{stroke:#0f1719}}
+.medmenu{background:none;border:none;color:var(--muted);font-size:1.4rem;padding:0 16px;min-width:48px}
+html.elder .setrow{min-height:62px;font-size:1.1rem}
+html.elder .segbtn{min-height:52px;font-size:1.05rem}
+.grid2.dates{grid-template-columns:1fr 1fr}
+.grid2.dates input{min-width:0;width:100%;padding-inline:8px}
+.grid2.dates .fhint{grid-column:auto}

@@ -397,3 +397,38 @@ Object.assign(STR.ar, {
   mn_title:"الملاحظات", filter_btn:"تصفية",
   sum_of:"أُخذ {n} من {total}", sum_line:"أُخذ {tk} · تُخطي {sk} · غير مسجّل {op}"
 });
+// 1.0.9: one medicine per screen, day times, settings list, update safety
+Object.assign(STR.en, {
+  set_permed:"You can give a medicine its own sound or display: Medicines → tap the medicine → More options.", back_plain:"Back", ed_newmed_title:"New medicine", ed_edit_title:"Edit medicine", ed_more_sub:"instructions, alert, note",
+  ed_to_daytimes:"Different time on some days", ed_daytimes:"Time for each day", ed_sametime:"Same time every day",
+  ed_mednote:"Note", ph_mednote:"Anything to remember about this medicine",
+  seg_daily:"Every day", seg_weekdays:"Some days", seg_cycle:"Cycle",
+  duplicate:"Duplicate", remove:"Remove", copy_suffix:"(copy)", dup_toast:"Copy made. Change it and press Save.",
+  removed_toast:"Medicine removed", aria_medmenu:"More actions for {name}", rem_off_short:"No alert",
+  discard_q:"Leave without saving your changes?", discard:"Discard", keep_editing:"Keep editing",
+  tag_note:"Note", mig_generic:"Generic name: {g}", mig_confirmed:"(confirmed by doctor)",
+  bk_last_short:"Last: {d}", close:"Close", ok_btn:"OK",
+  rp_problem:"Report a problem with this update",
+  rp_problem_q:"Is something not working since version {v}? The app will remember this version so a fix can replace it.",
+  rp_problem_yes:"Yes, report it",
+  rp_problem_next:"Noted. A fix will come as a newer version (Android cannot go back to an older one by itself). Version {v} will not be offered again. You can also send the details to the developer on GitHub.",
+  rp_problem_send:"Send details", rp_problem_done:"You reported a problem with version {v}. The fix will arrive as a newer version.",
+  rp_fixed:"A fix for the problem in {old} is now installed (version {v}). Thank you for reporting it."
+});
+Object.assign(STR.ar, {
+  set_permed:"يمكنك تخصيص صوت أو طريقة ظهور لدواء معيّن: الأدوية ← اضغط على الدواء ← خيارات إضافية.", back_plain:"رجوع", ed_newmed_title:"دواء جديد", ed_edit_title:"تعديل الدواء", ed_more_sub:"التعليمات، التنبيه، ملاحظة",
+  ed_to_daytimes:"وقت مختلف في بعض الأيام", ed_daytimes:"الوقت لكل يوم", ed_sametime:"نفس الوقت كل يوم",
+  ed_mednote:"ملاحظة", ph_mednote:"أي شيء تريد تذكّره عن هذا الدواء",
+  seg_daily:"كل يوم", seg_weekdays:"أيام محددة", seg_cycle:"دورة",
+  duplicate:"نسخ", remove:"حذف", copy_suffix:"(نسخة)", dup_toast:"تم إنشاء نسخة. عدّلها ثم اضغط حفظ.",
+  removed_toast:"تم حذف الدواء", aria_medmenu:"إجراءات أخرى لـ {name}", rem_off_short:"بدون تنبيه",
+  discard_q:"الخروج دون حفظ التغييرات؟", discard:"تجاهل التغييرات", keep_editing:"متابعة التعديل",
+  tag_note:"ملاحظة", mig_generic:"الاسم العلمي: {g}", mig_confirmed:"(أكّده الطبيب)",
+  bk_last_short:"آخر نسخة: {d}", close:"إغلاق", ok_btn:"حسناً",
+  rp_problem:"الإبلاغ عن مشكلة في هذا التحديث",
+  rp_problem_q:"هل توقف شيء عن العمل منذ الإصدار {v}؟ سيتذكر التطبيق هذا الإصدار ليحل محله إصدار مُصلَح.",
+  rp_problem_yes:"نعم، أبلغ عنها",
+  rp_problem_next:"تم التسجيل. سيصل الإصلاح كإصدار أحدث (لا يستطيع أندرويد العودة لإصدار أقدم تلقائياً). لن يُعرض الإصدار {v} مرة أخرى. يمكنك أيضاً إرسال التفاصيل للمطوّر عبر GitHub.",
+  rp_problem_send:"إرسال التفاصيل", rp_problem_done:"أبلغت عن مشكلة في الإصدار {v}. سيصل الإصلاح كإصدار أحدث.",
+  rp_fixed:"تم تثبيت إصلاح مشكلة الإصدار {old} (الإصدار الحالي {v}). شكراً لإبلاغك."
+});
