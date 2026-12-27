@@ -3,6 +3,8 @@ import { Preferences } from "@capacitor/preferences";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { App } from "@capacitor/app";
 import { STR, DATA_AR } from "./i18n.js";
+import { PALETTE_IDS, PALETTES, COLOR_KEYS, SWATCHES, FONT_IDS, FONTS, SCALE_MIN, SCALE_MAX, SCALE_STEP, defaultLook, normalizeLook, applyLook, isDarkNow, shownColors, contrast } from "./appearance.js";
+import { initScrollHandle } from "./scrollhandle.js";
 
 const NATIVE = Capacitor.isNativePlatform();
 const DAY = 86400000;
@@ -12,7 +14,7 @@ const PATTERN_IDS = ["daily","weekdays","cycle","alternate","confirm"];
 const SHORT_PATTERNS = ["daily","weekdays","cycle"];
 
 /* ---------- Language and display mode ---------- */
-let ui = {lang:"en", elderly:false, ack:false, tested:false, guideHidden:false, theme:"auto"};
+let ui = {lang:"en", elderly:false, ack:false, tested:false, guideHidden:false, theme:"auto", look:defaultLook()};
 const THEME_IDS = ["auto","light","dark"];
 const t = (key, vars)=>{ let s=(STR[ui.lang]&&STR[ui.lang][key]); if(s==null) s=STR.en[key]; if(s==null) s=key;
   if(vars) for(const k in vars) s=s.split("{"+k+"}").join(vars[k]); return s; };
@@ -45,7 +47,8 @@ let events = [];
 async function loadState(){
   try{
     const u=await Preferences.get({key:"ui"});
-    if(u.value){ const v=JSON.parse(u.value)||{}; ui.lang=v.lang==="ar"?"ar":"en"; ui.elderly=!!v.elderly; ui.ack=!!v.ack; ui.tested=!!v.tested; ui.guideHidden=!!v.guideHidden; ui.theme=THEME_IDS.includes(v.theme)?v.theme:"auto"; }
+    if(u.value){ const v=JSON.parse(u.value)||{}; ui.lang=v.lang==="ar"?"ar":"en"; ui.elderly=!!v.elderly; ui.ack=!!v.ack; ui.tested=!!v.tested; ui.guideHidden=!!v.guideHidden; ui.theme=THEME_IDS.includes(v.theme)?v.theme:"auto"; ui.look=normalizeLook(v.look);
+      if(typeof v.reportedVersion==="string") ui.reportedVersion=v.reportedVersion; if(typeof v.lastVersion==="string") ui.lastVersion=v.lastVersion; }
     const p=await Preferences.get({key:"plan"});
     if(p.value){const v=JSON.parse(p.value); if(v&&Array.isArray(v.meds)) plan=v;}
     else await Preferences.set({key:"plan",value:JSON.stringify(plan)});
@@ -233,6 +236,7 @@ let lastBars=null;
 function applyTheme(){
   const root=document.documentElement;
   if(ui.theme==="auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme",ui.theme);
+  applyLook(ui.look,ui.theme);
   const style=ui.theme==="light"?SystemBarsStyle.Light:ui.theme==="dark"?SystemBarsStyle.Dark:SystemBarsStyle.Default;
   if(NATIVE && style!==lastBars){ lastBars=style; try{ SystemBars.setStyle({style}).catch(()=>{}); }catch(_){} }
 }
@@ -396,7 +400,7 @@ function renderSlots(){
   const wrap=$("slots"); wrap.textContent="";
   const next=nextDueId(), dateKey=ymd(selected);
   if(openDay!==dateKey){openRows.clear();openDay=dateKey;}
-  const groups={}, done=[];
+  const groups={};
   let any=false;
   sortedMeds().forEach(m=>{
     const s=scheduled(m,selected); if(!s) return;
@@ -405,7 +409,7 @@ function renderSlots(){
     const st=effectiveStatus(selected,m);
     const item={m,s,e,st};
     if(m.id===next) return;
-    if(e.status) done.push(item); else { const pp=periodOf(timeOn(m,selected)); (groups[pp]=groups[pp]||[]).push(item); }
+    const pp=periodOf(timeOn(m,selected)); (groups[pp]=groups[pp]||[]).push(item);
   });
   if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
 
@@ -431,7 +435,7 @@ function renderSlots(){
 
   const row=(it,isDone)=>{
     const {m,s,e,st}=it; const isOpen=openRows.has(m.id);
-    const r=el("article",{class:"drow"+(isDone?" done":"")});
+    const r=el("article",{class:"drow"+(isDone?" done compact":"")});
     const main=el("button",{type:"button",class:"dmain","aria-expanded":String(isOpen)});
     main.append(el("span",{class:"dtime",text:timeOn(m,selected)||"--:--"}),dot(m));
     const nm=el("span",{class:"dname"},[el("span",{text:medName(m)})]);
@@ -440,11 +444,9 @@ function renderSlots(){
     main.addEventListener("click",()=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); });
     r.appendChild(main);
     if(isDone){
-      r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:e.status==="Taken"&&e.time?t("taken_at",{t:e.time}):stShort(st)}));
+      r.appendChild(statusBadge(e,st));
     }else if(s.kind==="dose"){
-      const c=el("button",{type:"button",class:"tick","aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})}); c.innerHTML=CHECK_SVG;
-      c.addEventListener("click",()=>takeWithUndo(m,dateKey));
-      r.appendChild(c);
+      // Not taken yet: no check mark. Tap the row (or "I took it" on the Next card) to mark it.
     }else{
       r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
     }
@@ -454,25 +456,29 @@ function renderSlots(){
   PERIODS.forEach(([p])=>{
     const g=groups[p]; if(!g||!g.length) return;
     wrap.appendChild(el("h3",{class:"grp",text:t("per_"+p)}));
-    g.forEach(it=>wrap.appendChild(row(it,false)));
+    g.forEach(it=>wrap.appendChild(row(it,!!it.e.status)));
   });
-  if(done.length){
-    wrap.appendChild(el("h3",{class:"grp",text:t("done_title")}));
-    done.forEach(it=>wrap.appendChild(row(it,true)));
-  }
+}
+// Status of a dose that is already decided. Only "Taken" gets the check mark.
+function statusBadge(e,st){
+  const taken=e.status==="Taken";
+  const b=el("span",{class:"badge "+(STATUS_CLS[e.status||st]||"nodose")});
+  if(taken){ const i=el("span",{class:"bcheck","aria-hidden":"true"}); i.innerHTML=CHECK_SVG; b.appendChild(i); }
+  b.appendChild(el("span",{text:taken?(e.time?t("taken_at",{t:e.time}):t("el_taken")):stShort(e.status||st)}));
+  return b;
 }
 
 // Elderly mode: the next dose as one large card, then a short list for later.
 function renderElderSlots(){
   const wrap=$("slots"); wrap.textContent="";
   const next=nextDueId(), dateKey=ymd(selected);
-  const later=[], done=[];
+  const later=[];
   let any=false;
   sortedMeds().forEach(m=>{
     const s=scheduled(m,selected); if(!s) return; any=true;
     const e=entry(selected,m.id)||{};
     if(m.id===next) return;
-    if(e.status) done.push({m,s,e}); else later.push({m,s,e});
+    later.push({m,s,e});
   });
   if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
   if(next){
@@ -490,20 +496,19 @@ function renderElderSlots(){
     wrap.appendChild(card);
   }
   if(later.length){
-    wrap.appendChild(el("h3",{class:"grp",text:t("el_later")}));
+    wrap.appendChild(el("h3",{class:"grp",text:t(next?"el_others":"el_list")}));
     later.forEach(({m,s,e})=>{
       const st=effectiveStatus(selected,m);
+      if(e.status){
+        // Decided doses stay in time order as a short line, with Undo.
+        const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
+        u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});
+        wrap.appendChild(el("div",{class:"erowl done compact"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname",text:medName(m)}),statusBadge(e,st),u]));
+        return;
+      }
       const r=el("div",{class:"erowl"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname"},[el("span",{text:medName(m)}),el("span",{class:"ddose",text:doseDisplay(s)})])]);
       if(s.kind!=="dose") r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
       wrap.appendChild(r);
-    });
-  }
-  if(done.length){
-    wrap.appendChild(el("h3",{class:"grp",text:t("done_title")}));
-    done.forEach(({m,e})=>{
-      const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
-      u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});
-      wrap.appendChild(el("div",{class:"erowl done"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname",text:medName(m)+" · "+(e.status==="Taken"?(e.time?t("taken_at",{t:e.time}):t("el_taken")):stShort(e.status))}),u]));
     });
   }
 }
@@ -824,11 +829,11 @@ function minuteSelect(id,label,value,options,fmt,onChange){
 /* Settings: a short list; each row opens its own small page.
    setPage: main | lang | theme | alerts | snd | dsp | rep | stop | about */
 let setPage="main";
-const SET_PARENT={lang:"main",theme:"main",alerts:"main",about:"main",snd:"alerts",dsp:"alerts",rep:"alerts",stop:"alerts"};
+const SET_PARENT={lang:"main",look:"main",theme:"look",colors:"look",font:"look",alerts:"main",about:"main",snd:"alerts",dsp:"alerts",rep:"alerts",stop:"alerts",col_main:"colors",col_taken:"colors",col_bg:"colors",col_text:"colors"};
 function settingsBack(){ if(setPage==="main") closeSettings(); else { setPage=SET_PARENT[setPage]||"main"; renderSettings(); window.scrollTo(0,0); } }
 function renderSettings(){
   const v=$("settingsView"); v.textContent="";
-  const titles={main:"settings_title",lang:"set_lang",theme:"set_theme",alerts:"set_alerts",snd:"set_sound",dsp:"set_display",rep:"ed_rep",stop:"ed_stop",about:"set_about"};
+  const titles={main:"settings_title",lang:"set_lang",look:"set_look",colors:"set_colors",font:"set_font",col_main:"colk_main",col_taken:"colk_taken",col_bg:"colk_bg",col_text:"colk_text",theme:"set_theme",alerts:"set_alerts",snd:"set_sound",dsp:"set_display",rep:"ed_rep",stop:"ed_stop",about:"set_about"};
   const back=el("button",{type:"button",class:"backbtn"},[el("span",{class:"flipx",text:"‹"}),document.createTextNode(" "+t("back_plain"))]);
   back.addEventListener("click",settingsBack);
   v.appendChild(el("div",{class:"edhead"},[back,el("h2",{text:t(titles[setPage]||"settings_title")})]));
@@ -850,7 +855,7 @@ function renderSettings(){
   switch(setPage){
     case "main":
       row(t("set_lang"),AR()?"العربية":"English",go("lang"));
-      row(t("set_theme"),t("th_"+ui.theme),go("theme"));
+      row(t("set_look"),t("th_"+ui.theme)+" · "+t("pal_"+ui.look.palette),go("look"));
       sw(t("set_elder"),ui.elderly,()=>{ ui.elderly=!ui.elderly; uiChange(); },t("set_elder_hint"));
       row(t("set_alerts"),r.enabled?t("on"):t("off"),go("alerts"));
       row(t("backup_btn"),lastBackup?t("bk_last_short",{d:fmtShort(lastBackup)}):"",()=>{ settingsToBackup=true; settingsOpen=false; openBackup(); });
@@ -858,6 +863,12 @@ function renderSettings(){
       break;
     case "lang": pick([["en","English"],["ar","العربية"]],ui.lang,x=>{ ui.lang=x; uiChange(); }); break;
     case "theme": pick(THEME_IDS.map(id=>[id,t("th_"+id)]),ui.theme,x=>{ ui.theme=x; uiChange(); }); break;
+    case "look": renderLookPage(v,list,row,go,uiChange); break;
+    case "colors": renderColorsPage(v,list,row,go,uiChange); break;
+    case "font": pick(FONT_IDS.map(id=>[id,t("font_"+id)]),ui.look.font,x=>{ ui.look.font=x; uiChange(); });
+      list.querySelectorAll(".setrow.pick .sl > span:first-child").forEach((sp,i)=>{ sp.style.fontFamily=FONTS[FONT_IDS[i]]+",sans-serif"; sp.textContent=t("font_"+FONT_IDS[i])+" · "+(AR()?"جدول الدواء":"Medicine plan"); });
+      break;
+    case "col_main": case "col_taken": case "col_bg": case "col_text": renderColorPicker(v,setPage.slice(4),uiChange); break;
     case "alerts":
       sw(t("ed_rem_on"),r.enabled,()=>{ r.enabled=!r.enabled; saveReminders(); });
       if(r.enabled){
@@ -894,6 +905,84 @@ function renderSettings(){
   }
   if(!list.childNodes.length) list.remove();
 }
+/* ---------- Appearance pages ---------- */
+const lookMode=()=>isDarkNow(ui.theme)?"dark":"light";
+function renderLookPage(v,list,row,go,uiChange){
+  row(t("set_theme"),t("th_"+ui.theme),go("theme"));
+  row(t("set_colors"),t("pal_"+ui.look.palette)+(Object.keys(ui.look.colors[lookMode()]).length?" · "+t("pal_changed"):""),go("colors"));
+  row(t("set_font"),t("font_"+ui.look.font),go("font"));
+  // Text size slider
+  const box=el("div",{class:"setslider"});
+  const lab=el("label",{for:"fsize"},[el("span",{text:t("set_size")}),el("b",{text:Math.round(ui.look.scale*100)+"%"})]);
+  const r=el("input",{type:"range",id:"fsize",min:String(SCALE_MIN),max:String(SCALE_MAX),step:String(SCALE_STEP)}); r.value=String(ui.look.scale);
+  r.addEventListener("input",()=>{ ui.look.scale=Number(r.value); lab.querySelector("b").textContent=Math.round(ui.look.scale*100)+"%"; applyLook(ui.look,ui.theme); });
+  r.addEventListener("change",()=>persistUi());
+  box.append(lab,r,el("div",{class:"slidends"},[el("span",{class:"sm",text:"A"}),el("span",{class:"lg",text:"A"})]));
+  v.appendChild(box);
+  const reset=el("button",{type:"button",class:"btn bigbtn",text:t("look_reset")});
+  reset.addEventListener("click",()=>askConfirm(t("look_reset_q"),t("look_reset"),t("ed_cancel"),()=>{ ui.look=defaultLook(); uiChange(); renderSettings(); },true));
+  v.appendChild(reset);
+}
+function lookPreview(){
+  const c=shownColors(ui.look,lookMode()==="dark");
+  const pv=el("div",{class:"lookprev","aria-hidden":"true"});
+  pv.style.background=c.bg; pv.style.color=c.text;
+  const btn=el("span",{class:"lpbtn",text:t("take")}); btn.style.background=c.main; btn.style.color=c.bg;
+  const tk=el("span",{class:"lptaken",text:"✓ "+t("taken_at",{t:"08:05"})}); tk.style.color=c.taken; tk.style.borderColor=c.taken;
+  pv.append(el("div",{class:"lpline"},[el("b",{text:"08:00"}),el("span",{text:AR()?"فيتامين د":"Vitamin D"}),tk]),
+            el("div",{class:"lpline"},[el("b",{text:"20:30"}),el("span",{text:AR()?"ميتفورمين":"Metformin"}),btn]));
+  return pv;
+}
+function renderColorsPage(v,list,row,go,uiChange){
+  list.remove();
+  v.appendChild(el("p",{class:"ed-intro",text:t(lookMode()==="dark"?"col_for_dark":"col_for_light")}));
+  v.appendChild(lookPreview());
+  v.appendChild(el("h3",{class:"grp",text:t("col_sets")}));
+  const grid=el("div",{class:"palgrid",role:"radiogroup"});
+  PALETTE_IDS.forEach(id=>{
+    const c=Object.assign({}, shownColors({palette:id,colors:{light:{},dark:{}}},lookMode()==="dark"));
+    const on=ui.look.palette===id;
+    const b=el("button",{type:"button",class:"palbtn",role:"radio","aria-checked":String(on)});
+    const sw=el("span",{class:"palsw"}); sw.style.background=c.bg;
+    ["main","taken","text"].forEach(k=>{ const d=el("i"); d.style.background=c[k]; sw.appendChild(d); });
+    b.append(sw,el("span",{text:t("pal_"+id)}));
+    b.addEventListener("click",()=>{ ui.look.palette=id; ui.look.colors={light:{},dark:{}}; uiChange(); renderSettings(); });
+    grid.appendChild(b);
+  });
+  v.appendChild(grid);
+  v.appendChild(el("h3",{class:"grp",text:t("col_single")}));
+  const l2=el("div",{class:"setlist"}); v.appendChild(l2);
+  const c=shownColors(ui.look,lookMode()==="dark");
+  COLOR_KEYS.forEach(k=>{
+    const changed=!!ui.look.colors[lookMode()][k];
+    const chip=el("span",{class:"colchip"}); chip.style.background=c[k];
+    const b=el("button",{type:"button",class:"setrow"},[el("span",{class:"sl"},[el("span",{text:t("colk_"+k)}),el("small",{text:t("colk_"+k+"_d")+(changed?" · "+t("pal_changed"):"")})]),chip,el("span",{class:"chevr flipx","aria-hidden":"true",text:"›"})]);
+    b.addEventListener("click",go("col_"+k)); l2.appendChild(b);
+  });
+  if(contrast(c.text,c.bg)<4.5) v.appendChild(el("p",{class:"warnmsg",text:t("col_lowcontrast")}));
+}
+function renderColorPicker(v,key,uiChange){
+  const mode=lookMode(); const cur=shownColors(ui.look,mode==="dark")[key];
+  v.appendChild(lookPreview());
+  const set=x=>{ ui.look.colors[mode][key]=x; uiChange(); renderSettings(); };
+  const grid=el("div",{class:"swgrid",role:"radiogroup","aria-label":t("colk_"+key)});
+  SWATCHES.forEach(h=>{
+    const b=el("button",{type:"button",class:"swbtn",role:"radio","aria-checked":String(h===cur),"aria-label":h}); b.style.background=h;
+    b.addEventListener("click",()=>set(h)); grid.appendChild(b);
+  });
+  v.appendChild(grid);
+  const inp=el("input",{type:"color",id:"colcustom"}); inp.value=cur;
+  inp.addEventListener("change",()=>set(inp.value.toLowerCase()));
+  v.appendChild(el("label",{class:"btn bigbtn colcustom",for:"colcustom"},[el("span",{text:t("col_custom")}),inp]));
+  if(ui.look.colors[mode][key]){
+    const r=el("button",{type:"button",class:"btn bigbtn",text:t("col_use_set")});
+    r.addEventListener("click",()=>{ delete ui.look.colors[mode][key]; uiChange(); renderSettings(); });
+    v.appendChild(r);
+  }
+  const other=key==="text"?"bg":key==="bg"?"text":"bg", c=shownColors(ui.look,mode==="dark");
+  if(contrast(c[key],c[other])<(key==="text"||key==="bg"?4.5:3)) v.appendChild(el("p",{class:"warnmsg",text:t("col_lowcontrast")}));
+}
+
 function openLink(url){ if(NATIVE) DoseAlarm.openUrl({url}).catch(()=>{}); else window.open(url,"_blank"); }
 
 /* ---------- Problem with an update ----------
@@ -1725,6 +1814,8 @@ async function start(){
   await refreshPermissions();
   await takeNativeActions();
   await safetyCopyOnUpdate();
+  initScrollHandle();
+  if(window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{ if(ui.theme==="auto"){ applyTheme(); if(settingsOpen) renderSettings(); } });
   showOnly("trackView");
   render();
   scheduleReminders();

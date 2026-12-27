@@ -432,3 +432,26 @@ Object.assign(STR.ar, {
   rp_problem_send:"إرسال التفاصيل", rp_problem_done:"أبلغت عن مشكلة في الإصدار {v}. سيصل الإصلاح كإصدار أحدث.",
   rp_fixed:"تم تثبيت إصلاح مشكلة الإصدار {old} (الإصدار الحالي {v}). شكراً لإبلاغك."
 });
+// 1.0.10: appearance, compact list
+Object.assign(STR.en, {
+  set_look:"Appearance", set_colors:"Colors", set_font:"Font style", set_size:"Text size",
+  look_reset:"Reset appearance", look_reset_q:"Go back to the original colors, font and text size?",
+  pal_default:"Original", pal_calm:"Calm blue", pal_sand:"Sand", pal_olive:"Olive", pal_lavender:"Lavender", pal_gray:"Gray", pal_changed:"changed",
+  col_sets:"Color sets", col_single:"Change one color", col_for_light:"These colors are for the light look.", col_for_dark:"These colors are for the dark look.",
+  colk_main:"Main color", colk_main_d:"Buttons, tabs, links", colk_taken:"Taken color", colk_taken_d:"Taken doses and green day dots",
+  colk_bg:"Background", colk_bg_d:"Behind everything", colk_text:"Text", colk_text_d:"Words and numbers",
+  col_custom:"Pick any color", col_use_set:"Use the color set's color", col_lowcontrast:"Hard to read: the text and background are too close. Choose a lighter or darker color.",
+  font_default:"Original", font_rounded:"Rounded", font_classic:"Classic", font_simple:"Simple",
+  el_others:"Other medicines today", el_list:"Today's medicines"
+});
+Object.assign(STR.ar, {
+  set_look:"المظهر", set_colors:"الألوان", set_font:"نوع الخط", set_size:"حجم الخط",
+  look_reset:"إعادة المظهر الأصلي", look_reset_q:"العودة إلى الألوان والخط وحجم النص الأصلية؟",
+  pal_default:"الأصلي", pal_calm:"أزرق هادئ", pal_sand:"رملي", pal_olive:"زيتوني", pal_lavender:"خزامى", pal_gray:"رمادي", pal_changed:"معدّل",
+  col_sets:"مجموعات الألوان", col_single:"تغيير لون واحد", col_for_light:"هذه الألوان للمظهر الفاتح.", col_for_dark:"هذه الألوان للمظهر الداكن.",
+  colk_main:"اللون الرئيسي", colk_main_d:"الأزرار والتبويبات والروابط", colk_taken:"لون الجرعات المأخوذة", colk_taken_d:"الجرعات المأخوذة ونقاط الأيام الخضراء",
+  colk_bg:"الخلفية", colk_bg_d:"خلف كل شيء", colk_text:"النص", colk_text_d:"الكلمات والأرقام",
+  col_custom:"اختر أي لون", col_use_set:"استخدام لون المجموعة", col_lowcontrast:"صعب القراءة: لون النص قريب جداً من الخلفية. اختر لوناً أفتح أو أغمق.",
+  font_default:"الأصلي", font_rounded:"دائري", font_classic:"كلاسيكي", font_simple:"بسيط",
+  el_others:"أدوية اليوم الأخرى", el_list:"أدوية اليوم"
+});

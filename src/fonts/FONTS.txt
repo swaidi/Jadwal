@@ -1,0 +1,3 @@
+Fonts bundled in Jadwal (SIL Open Font License 1.1, see OFL.txt):
+Atkinson Hyperlegible, IBM Plex Sans Arabic, IBM Plex Mono, Nunito, Baloo Bhaijaan 2, Lora, Amiri, Inter, Tajawal.
+Source: Google Fonts via Fontsource.
