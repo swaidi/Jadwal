@@ -455,3 +455,6 @@ Object.assign(STR.ar, {
   font_default:"الأصلي", font_rounded:"دائري", font_classic:"كلاسيكي", font_simple:"بسيط",
   el_others:"أدوية اليوم الأخرى", el_list:"أدوية اليوم"
 });
+// 1.0.11: in-place next dose, compact rows
+Object.assign(STR.en, { take:"Taken", el_took:"Taken", st_skipped:"Skipped", st_missed:"Missed", st_snoozed:"Snoozed", due_at:"due {t}" });
+Object.assign(STR.ar, { take:"تم الأخذ", el_took:"تم الأخذ", st_skipped:"تم التخطي", st_missed:"فائتة", st_snoozed:"مؤجلة", due_at:"موعدها {t}" });

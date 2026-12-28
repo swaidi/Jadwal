@@ -318,9 +318,40 @@ function renderSummary(){
 
 function nextDueId(){
   if(!isToday(selected)) return null;
-  for(const m of sortedMeds()){ if(effectiveStatus(selected,m)==="Not logged") return m.id; }
+  for(const m of sortedMeds()){ if(effectiveStatus(selected,m)==="Not logged" && !isMissed(m,selected) && !isSnoozed(m,selected)) return m.id; }
   return null;
 }
+/* A dose not logged counts as missed once the reminders for it have stopped
+   (the "stop repeating after" time, at least one hour after it was due), or on any past day. */
+function isMissed(m,d){
+  if(entry(d,m.id)&&entry(d,m.id).status) return false;
+  const sc=scheduled(m,d); if(!sc||sc.kind!=="dose") return false;
+  const day=atMidnight(d), today=atMidnight(new Date());
+  if(day<today) return true; if(day>today) return false;
+  const tm=timeOn(m,d); if(!/^\d{2}:\d{2}$/.test(tm)) return false;
+  const [h,mi]=tm.split(":").map(Number), due=new Date(d); due.setHours(h,mi,0,0);
+  const grace=Math.max(60,Number(plan.reminders.stopAfterMin)||0);
+  return Date.now()>due.getTime()+grace*60000;
+}
+function isSnoozed(m,d){
+  if(entry(d,m.id)&&entry(d,m.id).status) return false;
+  const k=ymd(d)+"_"+m.id; return events.some(ev=>ev.key===k&&ev.action==="snooze");
+}
+/* How a dose shows in the Today list:
+   "big"  = regular size (the next dose, and skipped / missed / snoozed ones that still need you),
+   "small"= compact (upcoming, taken, or days without a dose). */
+function rowState(m,d,next){
+  const e=entry(d,m.id)||{}, sc=scheduled(m,d);
+  if(e.status==="Taken") return {size:"small",kind:"taken"};
+  if(e.status==="Skipped") return {size:"big",kind:"skipped"};
+  if(e.status) return {size:"small",kind:"other"};
+  if(!sc||sc.kind!=="dose") return {size:"small",kind:"nodose"};
+  if(m.id===next) return {size:"big",kind:"next"};
+  if(isSnoozed(m,d)) return {size:"big",kind:"snoozed"};
+  if(isMissed(m,d)) return {size:"big",kind:"missed"};
+  return {size:"small",kind:"upcoming"};
+}
+let scrollToNext=true;   // on opening the app, bring the next dose into view once
 
 function tagEl(kind,label){const s=document.createElement("span");s.className="tag "+kind;s.textContent=label;return s}
 const SRC_TAG = {reported:["rep","tag_rep"],confirmed:["conf","tag_conf"],unconfirmed:["unc","tag_unc"]};
@@ -402,69 +433,70 @@ function renderSlots(){
   if(openDay!==dateKey){openRows.clear();openDay=dateKey;}
   const groups={};
   let any=false;
+  // Every medicine stays in its own time group, in time order. Nothing moves when it is taken.
   sortedMeds().forEach(m=>{
     const s=scheduled(m,selected); if(!s) return;
     any=true;
-    const e=entry(selected,m.id)||{};
-    const st=effectiveStatus(selected,m);
-    const item={m,s,e,st};
-    if(m.id===next) return;
+    const item={m,s,e:entry(selected,m.id)||{},st:effectiveStatus(selected,m),rs:rowState(m,selected,next)};
     const pp=periodOf(timeOn(m,selected)); (groups[pp]=groups[pp]||[]).push(item);
   });
   if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
+  const toggle=m=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); };
 
-  if(next){
-    const m=plan.meds.find(x=>x.id===next), s=scheduled(m,selected), e=entry(selected,m.id)||{};
-    const card=el("article",{class:"nextcard"}); card.style.setProperty("--c",cvar(m.color));
-    card.appendChild(el("div",{class:"nhd"},[el("span",{class:"nlabel",text:t("next_dose")}),el("span",{text:(timeOn(m,selected)||"--:--")+" · "+untilText(timeOn(m,selected))})]));
+  // Regular size: the next dose, or a dose that still needs attention.
+  const bigRow=it=>{
+    const {m,s,e,st,rs}=it; const tm=timeOn(m,selected)||"--:--";
+    const card=el("article",{class:"nextcard inl "+rs.kind}); card.style.setProperty("--c",cvar(m.color));
+    const label = rs.kind==="next" ? [t("next_dose"), tm+" · "+untilText(timeOn(m,selected))]
+                : [t("st_"+rs.kind), t("due_at",{t:tm})];
+    card.appendChild(el("div",{class:"nhd"},[el("span",{class:"nlabel",text:label[0]}),el("span",{text:label[1]})]));
     const nmRow=el("div",{class:"nname"},[dot(m),el("span",{text:medName(m)})]);
     const ds=el("span",{class:"ndose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nmRow.appendChild(ds);
     card.appendChild(nmRow);
-    const sub=tr(m.instrNote);
-    if(sub) card.appendChild(el("div",{class:"nsub",text:sub}));
-    const take=el("button",{type:"button",class:"takebtn","aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})});
-    take.innerHTML=CHECK_SVG; take.appendChild(el("span",{text:t("take")}));
+    const sub=tr(m.instrNote); if(sub) card.appendChild(el("div",{class:"nsub",text:sub}));
+    const take=el("button",{type:"button",class:"takebtn",text:t("take"),"aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})});
     take.addEventListener("click",()=>takeWithUndo(m,dateKey));
     const isOpen=openRows.has(m.id);
     const more=el("button",{type:"button",class:"morebtn",text:t(isOpen?"less":"more"),"aria-expanded":String(isOpen)});
-    more.addEventListener("click",()=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); });
+    more.addEventListener("click",()=>toggle(m));
     card.appendChild(el("div",{class:"nbtns"},[take,more]));
-    if(isOpen) card.appendChild(detailEl(m,s,e,effectiveStatus(selected,m),dateKey));
-    wrap.appendChild(card);
-  }
-
-  const row=(it,isDone)=>{
-    const {m,s,e,st}=it; const isOpen=openRows.has(m.id);
-    const r=el("article",{class:"drow"+(isDone?" done compact":"")});
+    if(isOpen) card.appendChild(detailEl(m,s,e,st,dateKey));
+    if(rs.kind==="next") card.id="nextRow";
+    return card;
+  };
+  // Compact: upcoming, taken (only ✓ and the time) and days without a dose.
+  const smallRow=it=>{
+    const {m,s,e,st,rs}=it; const isOpen=openRows.has(m.id);
+    const r=el("article",{class:"drow compact "+rs.kind+(rs.kind==="taken"?" done":"")});
     const main=el("button",{type:"button",class:"dmain","aria-expanded":String(isOpen)});
     main.append(el("span",{class:"dtime",text:timeOn(m,selected)||"--:--"}),dot(m));
     const nm=el("span",{class:"dname"},[el("span",{text:medName(m)})]);
-    const ds=el("span",{class:"ddose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nm.appendChild(ds);
+    if(rs.kind!=="taken"){ const ds=el("span",{class:"ddose",text:doseDisplay(s)}); ds.dir=doseDir(ds.textContent); nm.appendChild(ds); }
     main.appendChild(nm);
-    main.addEventListener("click",()=>{ if(openRows.has(m.id)) openRows.delete(m.id); else openRows.add(m.id); renderSlots(); });
+    main.addEventListener("click",()=>toggle(m));
     r.appendChild(main);
-    if(isDone){
-      r.appendChild(statusBadge(e,st));
-    }else if(s.kind==="dose"){
-      // Not taken yet: no check mark. Tap the row (or "I took it" on the Next card) to mark it.
-    }else{
-      r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
-    }
+    if(rs.kind==="taken") r.appendChild(takenMark(e));
+    else if(rs.kind==="other"||rs.kind==="nodose") r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
     if(isOpen) r.appendChild(detailEl(m,s,e,st,dateKey));
     return r;
   };
   PERIODS.forEach(([p])=>{
     const g=groups[p]; if(!g||!g.length) return;
     wrap.appendChild(el("h3",{class:"grp",text:t("per_"+p)}));
-    g.forEach(it=>wrap.appendChild(row(it,!!it.e.status)));
+    g.forEach(it=>wrap.appendChild(it.rs.size==="big"?bigRow(it):smallRow(it)));
   });
+  bringNextIntoView();
 }
-// Status of a dose that is already decided. Only "Taken" gets the check mark.
-function statusBadge(e,st){
-  const taken=e.status==="Taken";
-  const b=el("span",{class:"badge "+(STATUS_CLS[e.status||st]||"nodose")});
-  if(taken){ const i=el("span",{class:"bcheck","aria-hidden":"true"}); i.innerHTML=CHECK_SVG; b.appendChild(i); }
-  b.appendChild(el("span",{text:taken?(e.time?t("taken_at",{t:e.time}):t("el_taken")):stShort(e.status||st)}));
+function bringNextIntoView(){
+  if(!scrollToNext) return; scrollToNext=false;
+  const n=document.getElementById("nextRow"); if(!n) return;
+  requestAnimationFrame(()=>{ const r=n.getBoundingClientRect(); if(r.bottom>window.innerHeight-90||r.top<0) n.scrollIntoView({block:"center"}); });
+}
+// Taken: a clear check mark and the time only.
+function takenMark(e){
+  const b=el("span",{class:"badge taken tmark","aria-label":t("taken_at",{t:e.time||""})});
+  const i=el("span",{class:"bcheck","aria-hidden":"true"}); i.innerHTML=CHECK_SVG; b.appendChild(i);
+  if(e.time) b.appendChild(el("span",{text:e.time}));
   return b;
 }
 
@@ -472,45 +504,41 @@ function statusBadge(e,st){
 function renderElderSlots(){
   const wrap=$("slots"); wrap.textContent="";
   const next=nextDueId(), dateKey=ymd(selected);
-  const later=[];
   let any=false;
   sortedMeds().forEach(m=>{
     const s=scheduled(m,selected); if(!s) return; any=true;
-    const e=entry(selected,m.id)||{};
-    if(m.id===next) return;
-    later.push({m,s,e});
+    const e=entry(selected,m.id)||{}, st=effectiveStatus(selected,m), rs=rowState(m,selected,next);
+    const tm=timeOn(m,selected)||"--:--";
+    if(rs.size==="big"){
+      const card=el("article",{class:"ecard "+(rs.kind==="next"?"next":"attn "+rs.kind)}); card.style.setProperty("--c",cvar(m.color));
+      card.appendChild(el("div",{class:"etop"},[el("span",{class:"etime",text:rs.kind==="next"?t("el_next_at",{t:tm}):t("st_"+rs.kind)+" · "+t("due_at",{t:tm})})]));
+      card.appendChild(el("div",{class:"ename",text:medName(m)}));
+      const ds=el("div",{class:"edose",text:doseText(s.text)}); ds.dir=doseDir(ds.textContent); card.appendChild(ds);
+      if(m.instrNote) card.appendChild(el("div",{class:"enote",text:tr(m.instrNote)}));
+      const big=el("button",{type:"button",class:"ebig",text:t("el_took"),"aria-label":t("aria_mark",{name:medName(m),dose:doseText(s.text)})});
+      big.addEventListener("click",()=>takeWithUndo(m,dateKey));
+      card.appendChild(big);
+      if(rs.kind!=="skipped"){
+        const sk=el("button",{type:"button",class:"btn ebtn2",text:t("el_skip")});
+        sk.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"Skipped"});render();saved()});
+        card.appendChild(sk);
+      }
+      if(rs.kind==="next") card.id="nextRow";
+      wrap.appendChild(card); return;
+    }
+    const r=el("div",{class:"erowl compact "+rs.kind},[el("b",{text:tm}),dot(m),el("span",{class:"dname",text:medName(m)})]);
+    if(rs.kind==="taken"){
+      r.appendChild(takenMark(e));
+      const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
+      u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});
+      r.appendChild(u);
+    }else if(rs.kind==="upcoming"){
+      const d=el("span",{class:"ddose",text:doseDisplay(s)}); d.dir=doseDir(d.textContent); r.querySelector(".dname").appendChild(d);
+    }else r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
+    wrap.appendChild(r);
   });
   if(!any){ wrap.appendChild(el("p",{class:"foot",text:t("none_scheduled")})); return; }
-  if(next){
-    const m=plan.meds.find(x=>x.id===next), s=scheduled(m,selected);
-    const card=el("article",{class:"ecard next"}); card.style.setProperty("--c",cvar(m.color));
-    card.appendChild(el("div",{class:"etop"},[el("span",{class:"etime",text:t("el_next_at",{t:timeOn(m,selected)||"--:--"})})]));
-    card.appendChild(el("div",{class:"ename",text:medName(m)}));
-    const ds=el("div",{class:"edose",text:doseText(s.text)}); ds.dir=doseDir(ds.textContent); card.appendChild(ds);
-    if(m.instrNote) card.appendChild(el("div",{class:"enote",text:tr(m.instrNote)}));
-    const big=el("button",{type:"button",class:"ebig","aria-label":t("aria_mark",{name:medName(m),dose:doseText(s.text)})}); big.innerHTML=CHECK_SVG; big.appendChild(el("span",{text:t("el_took")}));
-    big.addEventListener("click",()=>takeWithUndo(m,dateKey));
-    const sk=el("button",{type:"button",class:"btn ebtn2",text:t("el_skip")});
-    sk.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"Skipped"});render();saved()});
-    card.append(big,sk);
-    wrap.appendChild(card);
-  }
-  if(later.length){
-    wrap.appendChild(el("h3",{class:"grp",text:t(next?"el_others":"el_list")}));
-    later.forEach(({m,s,e})=>{
-      const st=effectiveStatus(selected,m);
-      if(e.status){
-        // Decided doses stay in time order as a short line, with Undo.
-        const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
-        u.addEventListener("click",()=>{setLog(m.id,dateKey,{status:"",time:""});render();saved()});
-        wrap.appendChild(el("div",{class:"erowl done compact"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname",text:medName(m)}),statusBadge(e,st),u]));
-        return;
-      }
-      const r=el("div",{class:"erowl"},[el("b",{text:timeOn(m,selected)||"--:--"}),dot(m),el("span",{class:"dname"},[el("span",{text:medName(m)}),el("span",{class:"ddose",text:doseDisplay(s)})])]);
-      if(s.kind!=="dose") r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
-      wrap.appendChild(r);
-    });
-  }
+  bringNextIntoView();
 }
 
 function render(){
@@ -927,8 +955,8 @@ function lookPreview(){
   const c=shownColors(ui.look,lookMode()==="dark");
   const pv=el("div",{class:"lookprev","aria-hidden":"true"});
   pv.style.background=c.bg; pv.style.color=c.text;
-  const btn=el("span",{class:"lpbtn",text:t("take")}); btn.style.background=c.main; btn.style.color=c.bg;
-  const tk=el("span",{class:"lptaken",text:"✓ "+t("taken_at",{t:"08:05"})}); tk.style.color=c.taken; tk.style.borderColor=c.taken;
+  const btn=el("span",{class:"lpbtn",text:t("take")}); btn.style.background=c.taken; btn.style.color=c.bg;
+  const tk=el("span",{class:"lptaken",text:"✓ 08:05"}); tk.style.color=c.taken; tk.style.borderColor=c.taken;
   pv.append(el("div",{class:"lpline"},[el("b",{text:"08:00"}),el("span",{text:AR()?"فيتامين د":"Vitamin D"}),tk]),
             el("div",{class:"lpline"},[el("b",{text:"20:30"}),el("span",{text:AR()?"ميتفورمين":"Metformin"}),btn]));
   return pv;
@@ -1823,6 +1851,7 @@ async function start(){
 
   if(NATIVE){
     App.addListener("backButton",handleBack);
+    App.addListener("resume",()=>{ scrollToNext=true; });
     App.addListener("resume", async ()=>{
       await refreshPermissions();
       await takeNativeActions();

@@ -495,3 +495,19 @@ html.elder .segbtn{min-height:52px;font-size:1.05rem}
 #scrollhandle.drag .sh-thumb{background:var(--blue);color:var(--surface);border-color:var(--blue)}
 .erowl.compact .dname{flex:1;min-width:6em}
 .erowl.compact .badge{font-size:.8rem}
+/* 1.0.11: next dose in its own place; attention rows */
+.nextcard.inl{margin:2px 0;padding:12px 14px;border-radius:16px;border:2px solid var(--blue)}
+.nextcard.inl.skipped,.nextcard.inl.missed{border-color:var(--bad)}
+.nextcard.inl.skipped .nlabel,.nextcard.inl.missed .nlabel{color:var(--bad)}
+.nextcard.inl.snoozed{border-color:var(--warn)}
+.nextcard.inl.snoozed .nlabel{color:var(--warn)}
+.takebtn{justify-content:center}
+.badge.tmark{font-family:var(--font-mono);direction:ltr;unicode-bidi:isolate}
+.badge.tmark .bcheck svg{width:15px;height:15px;stroke-width:3}
+.ecard.attn.skipped,.ecard.attn.missed{border-color:var(--bad)}
+.ecard.attn.skipped .etime,.ecard.attn.missed .etime{color:var(--bad)}
+.ecard.attn.snoozed{border-color:var(--warn)}
+.ecard.attn.snoozed .etime{color:var(--warn)}
+.erowl.compact{flex-wrap:nowrap}
+.erowl.compact .dname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.erowl.compact .btn{min-height:40px;padding:0 10px;font-size:.95rem;flex:none}
