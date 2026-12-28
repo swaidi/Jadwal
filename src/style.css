@@ -457,7 +457,7 @@ html.elder .segbtn{min-height:52px;font-size:1.05rem}
 /* 1.0.10: compact decided rows, appearance settings, scroll handle */
 .drow.compact{padding:0 8px 0 2px;min-height:0;border-radius:10px}
 .drow.compact .dmain{padding-block:6px;min-height:40px}
-.drow.compact .ddose{display:none}
+.drow.compact.done .ddose{display:none}
 .drow.compact .dname{font-size:.92rem}
 .drow.compact .dtime{font-size:.85rem}
 .badge{display:inline-flex;align-items:center;gap:4px}
@@ -511,3 +511,19 @@ html.elder .segbtn{min-height:52px;font-size:1.05rem}
 .erowl.compact{flex-wrap:nowrap}
 .erowl.compact .dname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .erowl.compact .btn{min-height:40px;padding:0 10px;font-size:.95rem;flex:none}
+/* 1.0.12: next dose framed in its medicine color; Taken transition */
+.nextcard.inl.next{border-color:var(--c)}
+.nextcard.inl.next .nlabel{color:var(--c)}
+.ecard.next{border-color:var(--c);box-shadow:0 0 0 1px var(--c)}
+.ecard.next .etime{color:var(--c)}
+.taking{transition:background-color .2s,border-color .2s;background:var(--ok-soft)!important;border-color:var(--ok)!important}
+.taking .takebtn,.taking .ebig{animation:tkpop .26s ease-out}
+@keyframes tkpop{0%{transform:scale(1)}50%{transform:scale(1.04)}100%{transform:scale(1)}}
+.justtaken{animation:shrinkin .55s cubic-bezier(.2,.8,.2,1)}
+@keyframes shrinkin{0%{transform:scaleY(1.9);transform-origin:top;background:var(--ok-soft);opacity:.6}60%{background:var(--ok-soft);opacity:1}100%{transform:scaleY(1)}}
+.justtaken .tmark{animation:checkpop .5s .2s both cubic-bezier(.3,1.6,.5,1)}
+@keyframes checkpop{0%{transform:scale(0);opacity:0}100%{transform:scale(1);opacity:1}}
+.arrive{animation:growin .5s cubic-bezier(.2,.8,.2,1),glow 1.4s .2s ease-out}
+@keyframes growin{0%{transform:scale(.94);opacity:.4}100%{transform:scale(1);opacity:1}}
+@keyframes glow{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--c) 55%,transparent)}100%{box-shadow:0 0 0 14px transparent}}
+@media (prefers-reduced-motion: reduce){.taking,.justtaken,.justtaken .tmark,.arrive{animation:none!important;transition:none!important}}

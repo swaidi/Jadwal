@@ -412,6 +412,34 @@ function detailEl(m,s,e,st,dateKey){
   if(!meta.childNodes.length) meta.remove();
   return detail;
 }
+/* Taken from the Today list: the card flashes, then shrinks into its compact line,
+   and the next dose grows into a card with a short glow in its medicine color. */
+const reduceMotion=()=>!!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+let anim={taken:null,arrive:null};
+function takeAnimated(m,dateKey,card){
+  const before=nextDueId();
+  const go=()=>{
+    anim.taken=m.id;
+    takeWithUndo(m,dateKey);   // logs, buzzes, renders
+    const after=nextDueId();
+    if(after&&after!==before||after&&before===m.id) anim.arrive=after;
+    playListAnim();
+  };
+  if(reduceMotion()||!card){ go(); return; }
+  card.classList.add("taking");
+  setTimeout(go,260);
+}
+function playListAnim(){
+  const {taken,arrive}=anim; anim={taken:null,arrive:null};
+  if(reduceMotion()) return;
+  const tr=taken&&document.querySelector('#slots [data-med="'+taken+'"]');
+  if(tr){ tr.classList.add("justtaken"); setTimeout(()=>tr.classList.remove("justtaken"),900); }
+  const ar=arrive&&document.querySelector('#slots [data-med="'+arrive+'"]');
+  if(ar){
+    setTimeout(()=>{ ar.classList.add("arrive"); const r=ar.getBoundingClientRect(); if(r.bottom>window.innerHeight-90||r.top<60) ar.scrollIntoView({block:"center",behavior:"smooth"}); },250);
+    setTimeout(()=>ar.classList.remove("arrive"),1700);
+  }
+}
 function takeWithUndo(m,dateKey){
   markTaken(m,dateKey);
   undoToast(t("taken_toast",{name:medName(m)}),()=>{ setLog(m.id,dateKey,{status:"",time:""}); render(); });
@@ -455,13 +483,14 @@ function renderSlots(){
     card.appendChild(nmRow);
     const sub=tr(m.instrNote); if(sub) card.appendChild(el("div",{class:"nsub",text:sub}));
     const take=el("button",{type:"button",class:"takebtn",text:t("take"),"aria-label":t("aria_mark",{name:medName(m),dose:doseDisplay(s)})});
-    take.addEventListener("click",()=>takeWithUndo(m,dateKey));
+    take.addEventListener("click",()=>takeAnimated(m,dateKey,card));
     const isOpen=openRows.has(m.id);
     const more=el("button",{type:"button",class:"morebtn",text:t(isOpen?"less":"more"),"aria-expanded":String(isOpen)});
     more.addEventListener("click",()=>toggle(m));
     card.appendChild(el("div",{class:"nbtns"},[take,more]));
     if(isOpen) card.appendChild(detailEl(m,s,e,st,dateKey));
     if(rs.kind==="next") card.id="nextRow";
+    card.dataset.med=m.id;
     return card;
   };
   // Compact: upcoming, taken (only ✓ and the time) and days without a dose.
@@ -478,6 +507,7 @@ function renderSlots(){
     if(rs.kind==="taken") r.appendChild(takenMark(e));
     else if(rs.kind==="other"||rs.kind==="nodose") r.appendChild(el("span",{class:"badge "+(STATUS_CLS[st]||"nodose"),text:stShort(st)}));
     if(isOpen) r.appendChild(detailEl(m,s,e,st,dateKey));
+    r.dataset.med=m.id;
     return r;
   };
   PERIODS.forEach(([p])=>{
@@ -516,7 +546,7 @@ function renderElderSlots(){
       const ds=el("div",{class:"edose",text:doseText(s.text)}); ds.dir=doseDir(ds.textContent); card.appendChild(ds);
       if(m.instrNote) card.appendChild(el("div",{class:"enote",text:tr(m.instrNote)}));
       const big=el("button",{type:"button",class:"ebig",text:t("el_took"),"aria-label":t("aria_mark",{name:medName(m),dose:doseText(s.text)})});
-      big.addEventListener("click",()=>takeWithUndo(m,dateKey));
+      big.addEventListener("click",()=>takeAnimated(m,dateKey,card));
       card.appendChild(big);
       if(rs.kind!=="skipped"){
         const sk=el("button",{type:"button",class:"btn ebtn2",text:t("el_skip")});
@@ -524,9 +554,11 @@ function renderElderSlots(){
         card.appendChild(sk);
       }
       if(rs.kind==="next") card.id="nextRow";
+      card.dataset.med=m.id;
       wrap.appendChild(card); return;
     }
     const r=el("div",{class:"erowl compact "+rs.kind},[el("b",{text:tm}),dot(m),el("span",{class:"dname",text:medName(m)})]);
+    r.dataset.med=m.id;
     if(rs.kind==="taken"){
       r.appendChild(takenMark(e));
       const u=el("button",{type:"button",class:"btn",text:t("el_undo")});
