@@ -3,7 +3,7 @@ import { Preferences } from "@capacitor/preferences";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { App } from "@capacitor/app";
 import { STR, DATA_AR } from "./i18n.js";
-import { PALETTE_IDS, PALETTES, COLOR_KEYS, SWATCHES, FONT_IDS, FONTS, SCALE_MIN, SCALE_MAX, SCALE_STEP, defaultLook, normalizeLook, applyLook, isDarkNow, shownColors, contrast } from "./appearance.js";
+import { ANIM_IDS, PALETTE_IDS, PALETTES, COLOR_KEYS, SWATCHES, FONT_IDS, FONTS, SCALE_MIN, SCALE_MAX, SCALE_STEP, defaultLook, normalizeLook, applyLook, isDarkNow, shownColors, contrast } from "./appearance.js";
 import { initScrollHandle } from "./scrollhandle.js";
 
 const NATIVE = Capacitor.isNativePlatform();
@@ -414,7 +414,10 @@ function detailEl(m,s,e,st,dateKey){
 }
 /* Taken from the Today list: the card flashes, then shrinks into its compact line,
    and the next dose grows into a card with a short glow in its medicine color. */
-const reduceMotion=()=>!!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+// Card animation setting (Settings → Appearance): slow, normal or off. It does not follow the phone's setting.
+const reduceMotion=()=>ui.look.anim==="off";
+const ANIM_MS={slow:{flash:700,arrive:1300,clear:3200},normal:{flash:260,arrive:250,clear:1700}};
+const animMs=()=>ANIM_MS[ui.look.anim]||ANIM_MS.slow;
 let anim={taken:null,arrive:null};
 function takeAnimated(m,dateKey,card){
   const before=nextDueId();
@@ -427,17 +430,18 @@ function takeAnimated(m,dateKey,card){
   };
   if(reduceMotion()||!card){ go(); return; }
   card.classList.add("taking");
-  setTimeout(go,260);
+  setTimeout(go,animMs().flash);
 }
 function playListAnim(){
   const {taken,arrive}=anim; anim={taken:null,arrive:null};
   if(reduceMotion()) return;
   const tr=taken&&document.querySelector('#slots [data-med="'+taken+'"]');
-  if(tr){ tr.classList.add("justtaken"); setTimeout(()=>tr.classList.remove("justtaken"),900); }
+  if(tr){ tr.classList.add("justtaken"); setTimeout(()=>tr.classList.remove("justtaken"),animMs().clear); }
   const ar=arrive&&document.querySelector('#slots [data-med="'+arrive+'"]');
   if(ar){
-    setTimeout(()=>{ ar.classList.add("arrive"); const r=ar.getBoundingClientRect(); if(r.bottom>window.innerHeight-90||r.top<60) ar.scrollIntoView({block:"center",behavior:"smooth"}); },250);
-    setTimeout(()=>ar.classList.remove("arrive"),1700);
+    ar.classList.add("waiting");
+    setTimeout(()=>{ ar.classList.remove("waiting"); ar.classList.add("arrive"); const r=ar.getBoundingClientRect(); if(r.bottom>window.innerHeight-90||r.top<60) ar.scrollIntoView({block:"center",behavior:"smooth"}); },animMs().arrive);
+    setTimeout(()=>ar.classList.remove("arrive"),animMs().arrive+animMs().clear);
   }
 }
 function takeWithUndo(m,dateKey){
@@ -889,11 +893,11 @@ function minuteSelect(id,label,value,options,fmt,onChange){
 /* Settings: a short list; each row opens its own small page.
    setPage: main | lang | theme | alerts | snd | dsp | rep | stop | about */
 let setPage="main";
-const SET_PARENT={lang:"main",look:"main",theme:"look",colors:"look",font:"look",alerts:"main",about:"main",snd:"alerts",dsp:"alerts",rep:"alerts",stop:"alerts",col_main:"colors",col_taken:"colors",col_bg:"colors",col_text:"colors"};
+const SET_PARENT={anim:"look",lang:"main",look:"main",theme:"look",colors:"look",font:"look",alerts:"main",about:"main",snd:"alerts",dsp:"alerts",rep:"alerts",stop:"alerts",col_main:"colors",col_taken:"colors",col_bg:"colors",col_text:"colors"};
 function settingsBack(){ if(setPage==="main") closeSettings(); else { setPage=SET_PARENT[setPage]||"main"; renderSettings(); window.scrollTo(0,0); } }
 function renderSettings(){
   const v=$("settingsView"); v.textContent="";
-  const titles={main:"settings_title",lang:"set_lang",look:"set_look",colors:"set_colors",font:"set_font",col_main:"colk_main",col_taken:"colk_taken",col_bg:"colk_bg",col_text:"colk_text",theme:"set_theme",alerts:"set_alerts",snd:"set_sound",dsp:"set_display",rep:"ed_rep",stop:"ed_stop",about:"set_about"};
+  const titles={anim:"set_anim",main:"settings_title",lang:"set_lang",look:"set_look",colors:"set_colors",font:"set_font",col_main:"colk_main",col_taken:"colk_taken",col_bg:"colk_bg",col_text:"colk_text",theme:"set_theme",alerts:"set_alerts",snd:"set_sound",dsp:"set_display",rep:"ed_rep",stop:"ed_stop",about:"set_about"};
   const back=el("button",{type:"button",class:"backbtn"},[el("span",{class:"flipx",text:"‹"}),document.createTextNode(" "+t("back_plain"))]);
   back.addEventListener("click",settingsBack);
   v.appendChild(el("div",{class:"edhead"},[back,el("h2",{text:t(titles[setPage]||"settings_title")})]));
@@ -924,6 +928,7 @@ function renderSettings(){
     case "lang": pick([["en","English"],["ar","العربية"]],ui.lang,x=>{ ui.lang=x; uiChange(); }); break;
     case "theme": pick(THEME_IDS.map(id=>[id,t("th_"+id)]),ui.theme,x=>{ ui.theme=x; uiChange(); }); break;
     case "look": renderLookPage(v,list,row,go,uiChange); break;
+    case "anim": pick(ANIM_IDS.map(id=>[id,t("anim_"+id),t("anim_d_"+id)]),ui.look.anim,x=>{ ui.look.anim=x; uiChange(); }); break;
     case "colors": renderColorsPage(v,list,row,go,uiChange); break;
     case "font": pick(FONT_IDS.map(id=>[id,t("font_"+id)]),ui.look.font,x=>{ ui.look.font=x; uiChange(); });
       list.querySelectorAll(".setrow.pick .sl > span:first-child").forEach((sp,i)=>{ sp.style.fontFamily=FONTS[FONT_IDS[i]]+",sans-serif"; sp.textContent=t("font_"+FONT_IDS[i])+" · "+(AR()?"جدول الدواء":"Medicine plan"); });
@@ -971,6 +976,7 @@ function renderLookPage(v,list,row,go,uiChange){
   row(t("set_theme"),t("th_"+ui.theme),go("theme"));
   row(t("set_colors"),t("pal_"+ui.look.palette)+(Object.keys(ui.look.colors[lookMode()]).length?" · "+t("pal_changed"):""),go("colors"));
   row(t("set_font"),t("font_"+ui.look.font),go("font"));
+  row(t("set_anim"),t("anim_"+ui.look.anim),go("anim"));
   // Text size slider
   const box=el("div",{class:"setslider"});
   const lab=el("label",{for:"fsize"},[el("span",{text:t("set_size")}),el("b",{text:Math.round(ui.look.scale*100)+"%"})]);

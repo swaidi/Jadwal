@@ -228,7 +228,7 @@ public class AlarmActivity extends Activity {
         }
 
         if (a.optBoolean("canSkip", true)) {
-            Button taken = solidButton("✓  " + L("taken", "Taken"), "#1D7A3E");
+            Button taken = solidButton(L("taken", "Taken"), "#1D7A3E");
             taken.setOnClickListener(v -> press(key, "taken"));
             card.addView(taken, fullWidth(60));
             LinearLayout row = new LinearLayout(this);

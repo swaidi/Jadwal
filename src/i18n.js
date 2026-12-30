@@ -458,3 +458,8 @@ Object.assign(STR.ar, {
 // 1.0.11: in-place next dose, compact rows
 Object.assign(STR.en, { take:"Taken", el_took:"Taken", st_skipped:"Skipped", st_missed:"Missed", st_snoozed:"Snoozed", due_at:"due {t}" });
 Object.assign(STR.ar, { take:"تم الأخذ", el_took:"تم الأخذ", st_skipped:"تم التخطي", st_missed:"فائتة", st_snoozed:"مؤجلة", due_at:"موعدها {t}" });
+// 1.0.13: card animation setting
+Object.assign(STR.en, { set_anim:"Card animation", anim_slow:"Slow", anim_normal:"Normal", anim_off:"Off",
+  anim_d_slow:"About 2 seconds, easy to follow", anim_d_normal:"About 1 second", anim_d_off:"Cards change instantly" });
+Object.assign(STR.ar, { set_anim:"حركة البطاقات", anim_slow:"بطيئة", anim_normal:"عادية", anim_off:"إيقاف",
+  anim_d_slow:"حوالي ثانيتين، سهلة المتابعة", anim_d_normal:"حوالي ثانية", anim_d_off:"تتغير البطاقات فوراً", n_taken:"تم الأخذ" });

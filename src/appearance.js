@@ -33,7 +33,8 @@ export const FONTS = {
 export const FONT_IDS = Object.keys(FONTS);
 export const SCALE_MIN = 0.85, SCALE_MAX = 1.5, SCALE_STEP = 0.05;
 
-export function defaultLook(){ return { palette:"default", colors:{light:{}, dark:{}}, font:"default", scale:1 }; }
+export const ANIM_IDS = ["slow","normal","off"];
+export function defaultLook(){ return { palette:"default", colors:{light:{}, dark:{}}, font:"default", scale:1, anim:"slow" }; }
 export function normalizeLook(l){
   const d=defaultLook(); if(!l||typeof l!=="object") return d;
   const ok=v=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v);
@@ -42,7 +43,8 @@ export function normalizeLook(l){
     palette: PALETTE_IDS.includes(l.palette)?l.palette:d.palette,
     colors: { light:clean(l.colors&&l.colors.light), dark:clean(l.colors&&l.colors.dark) },
     font: FONT_IDS.includes(l.font)?l.font:d.font,
-    scale: Math.min(SCALE_MAX, Math.max(SCALE_MIN, Number(l.scale)||1))
+    scale: Math.min(SCALE_MAX, Math.max(SCALE_MIN, Number(l.scale)||1)),
+    anim: ANIM_IDS.includes(l.anim)?l.anim:d.anim
   };
 }
 
@@ -80,6 +82,7 @@ export function applyLook(look, theme){
   }
   if(look.font!=="default") root.setProperty("--font-body",FONTS[look.font]+',system-ui,-apple-system,"Segoe UI",sans-serif');
   root.setProperty("--fs",String(look.scale||1));
+  document.documentElement.setAttribute("data-anim",look.anim||"slow");
 }
 
 // Contrast ratio between two #rrggbb colors (1 to 21); used to warn about hard-to-read choices.
